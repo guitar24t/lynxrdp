@@ -45,6 +45,18 @@
 //! is still entirely black then is nudged again, because that is the one
 //! state in which a desktop with a compositor has nothing to show. Without a
 //! compositor there is no stage to expose and nothing is sent at all.
+//!
+//! The `Expose` is not always enough. On the host this was seen on, a session
+//! after 0.1.4 stayed black through a minute of them, and through one sent by
+//! hand, while a window mapped and then destroyed brought the desktop back at
+//! once. Why mutter ignored the `Expose` there is not yet known. So when the
+//! watch finds the screen still black it also covers the screen with a
+//! window of its own and removes it again a moment later: the compositor
+//! has to paint the window as it appears and whatever it covered as it goes,
+//! which is the damage path every compositor honours. The cover is black,
+//! override-redirect so no window manager frames or focuses it, and has an
+//! empty input shape so a click meant for the desktop is not swallowed; on a
+//! screen that is black already it shows nothing.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -53,7 +65,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::xproto::{self, ConnectionExt as _};
-use x11rb::protocol::{xfixes, Event};
+use x11rb::protocol::{shape, xfixes, Event};
 
 use super::XDisplay;
 
@@ -84,6 +96,12 @@ const BLACK_WATCH: Duration = Duration::from_secs(60);
 /// milliseconds; the scan of the framebuffer costs the session about one.
 const BLACK_CHECK_EVERY: Duration = Duration::from_secs(1);
 const BLACK_NUDGE_EVERY: Duration = Duration::from_secs(2);
+
+/// How long the black-screen cover stays up. Long enough for the compositor
+/// to take the map and paint it (about a second from a compositor's arrival
+/// to its first frame was seen; taking a mapped window is far quicker), and
+/// shorter than [`BLACK_NUDGE_EVERY`], so there is never more than one.
+const COVER_HOLD: Duration = Duration::from_millis(1000);
 
 /// The schedule of pending nudges, kept apart from the X side so it can be
 /// tested without a display.
@@ -134,6 +152,10 @@ pub struct Repainter {
     compositor_since: Option<Instant>,
     last_black_check: Option<Instant>,
     last_nudge: Option<Instant>,
+    /// The watch found the screen black: put a cover up with the next nudge.
+    cover_wanted: bool,
+    /// A cover that is up, and when it comes down.
+    cover: Option<(xproto::Window, Instant)>,
 }
 
 impl Repainter {
@@ -178,6 +200,8 @@ impl Repainter {
             compositor_since: None,
             last_black_check: None,
             last_nudge: None,
+            cover_wanted: false,
+            cover: None,
         })
     }
 
@@ -240,21 +264,70 @@ impl Repainter {
         }
         log::info!("the screen is still black under a compositor; asking it to repaint");
         self.schedule.arm_once(now);
+        self.cover_wanted = true;
     }
 
-    /// Whether anything is pending.
+    /// Whether anything is pending, a cover waiting to come down included.
     pub fn is_idle(&self) -> bool {
-        self.schedule.is_empty()
+        self.schedule.is_empty() && self.cover.is_none()
     }
 
     /// Send whatever is due. Called on the housekeeping tick and right after
     /// a trigger, so the first nudge of a series goes out at once.
     pub fn tick(&mut self) -> Result<()> {
         let now = Instant::now();
+        if let Some((window, until)) = self.cover {
+            if until <= now {
+                self.cover = None;
+                self.display.conn().destroy_window(window)?;
+                self.display.flush()?;
+                log::debug!("took the repaint cover {window:#x} down");
+            }
+        }
         if self.schedule.take_due(now) {
             self.last_nudge = Some(now);
             self.expose_stage()?;
+            if std::mem::take(&mut self.cover_wanted) && self.cover.is_none() {
+                self.put_cover_up(now)?;
+            }
         }
+        Ok(())
+    }
+
+    /// Map a black, click-through, override-redirect window over the whole
+    /// screen, to be destroyed [`COVER_HOLD`] from `now`. Only called with a
+    /// compositor present and the screen black, so it shows nothing.
+    fn put_cover_up(&mut self, now: Instant) -> Result<()> {
+        let conn = self.display.conn();
+        let (width, height) = self.display.size();
+        let window = self.display.generate_id()?;
+        conn.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            self.display.root(),
+            0,
+            0,
+            u16::try_from(width).unwrap_or(u16::MAX).max(1),
+            u16::try_from(height).unwrap_or(u16::MAX).max(1),
+            0,
+            xproto::WindowClass::INPUT_OUTPUT,
+            x11rb::COPY_FROM_PARENT,
+            &xproto::CreateWindowAux::new()
+                .background_pixel(0)
+                .override_redirect(1),
+        )?;
+        // Recorded before anything else can fail, so a cover that was
+        // created is always destroyed.
+        self.cover = Some((window, now + COVER_HOLD));
+        if self.display.ext.xfixes {
+            let region = self.display.generate_id()?;
+            xfixes::create_region(conn, region, &[])?;
+            xfixes::set_window_shape_region(conn, window, shape::SK::INPUT, 0, 0, region)?;
+            xfixes::destroy_region(conn, region)?;
+        }
+        conn.map_window(window)?;
+        self.display.flush()?;
+        log::info!("covered the screen for {COVER_HOLD:?} to make the compositor repaint it");
         Ok(())
     }
 
@@ -383,5 +456,6 @@ mod tests {
         assert!(span >= Duration::from_secs(5), "{span:?}");
         assert!(BLACK_WATCH > span);
         assert!(BLACK_NUDGE_EVERY >= BLACK_CHECK_EVERY);
+        assert!(COVER_HOLD < BLACK_NUDGE_EVERY, "one cover at a time");
     }
 }
