@@ -80,7 +80,7 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
             nibbles.push(v as u8);
         }
     }
-    if nibbles.len() % 2 != 0 {
+    if !nibbles.len().is_multiple_of(2) {
         return Err(format!("odd number of hex digits ({})", nibbles.len()));
     }
     Ok(nibbles.chunks(2).map(|p| (p[0] << 4) | p[1]).collect())

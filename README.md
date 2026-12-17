@@ -537,7 +537,7 @@ the configuration.
 
 ## Building from source
 
-Requirements: Rust 1.80+ (stable). For the Linux end-to-end tests: `Xvfb`,
+Requirements: Rust 1.100+ (stable). For the Linux end-to-end tests: `Xvfb`,
 `xterm`, `xdotool`, `xclip`, `x11-utils`, `x11-xserver-utils`.
 
 ```sh

@@ -47,11 +47,7 @@ egui-winit = { version = "0.31", default-features = false, features = ["clipboar
 # it. serde_json only ever sees GitHub's release listing; semver only ever
 # compares release tags, where getting `rc.10 > rc.9` and `0.1.0 > 0.1.0-rc.5`
 # right by hand is more subtlety than a hand-rolled comparison deserves.
-# Pinned to the 3.2 line on purpose: 3.4 raises its own minimum toolchain to
-# 1.85, and this workspace still promises rust-version 1.80. Lift both
-# together or neither -- with resolver 2 the version choice is not
-# MSRV-aware, so a bare "3" would quietly break the promise.
-ureq = "~3.2"
+ureq = "3"
 serde_json = "1"
 semver = "1"
 sha2 = { workspace = true }

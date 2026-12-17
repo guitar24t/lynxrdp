@@ -517,7 +517,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn unhex(s: &str, name: &str) -> Vec<u8> {
     assert!(
-        s.len() % 2 == 0 && s.bytes().all(|c| c.is_ascii_hexdigit()),
+        s.len().is_multiple_of(2) && s.bytes().all(|c| c.is_ascii_hexdigit()),
         "{CORPUS}: entry `{name}` is not an even-length run of hex digits"
     );
     (0..s.len() / 2)

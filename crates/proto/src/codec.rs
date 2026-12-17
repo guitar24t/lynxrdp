@@ -225,12 +225,14 @@ pub fn pack_rgb(pixels: &[u32]) -> Vec<u8> {
 
 /// Unpack tightly packed RGB bytes into `0x00RRGGBB` pixels.
 pub fn unpack_rgb(bytes: &[u8]) -> Result<Vec<u32>, CodecError> {
-    if bytes.len() % 3 != 0 {
+    if !bytes.len().is_multiple_of(3) {
         return Err(CodecError::Corrupt("rgb length not a multiple of 3"));
     }
     Ok(bytes
-        .chunks_exact(3)
-        .map(|c| (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         .collect())
 }
 
@@ -360,8 +362,10 @@ pub fn decode_palette(data: &[u8], count: usize) -> Result<Vec<u32>, CodecError>
         return Err(CodecError::Corrupt("palette table truncated"));
     }
     let colors: Vec<u32> = data[2..table_end]
-        .chunks_exact(3)
-        .map(|c| (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]))
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[r, g, b]| (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         .collect();
     let indices = unpack_indices(&data[table_end..], count, bits_for(n))?;
     let mut out = Vec::with_capacity(count);
@@ -576,13 +580,13 @@ fn row_hash(row: &[u32]) -> u64 {
         0xff51_afd7_ed55_8ccd,
         0xc4ce_b9fe_1a85_ec53,
     ];
-    let mut groups = row.chunks_exact(4);
-    for g in &mut groups {
+    let (groups, rest) = row.as_chunks::<4>();
+    for g in groups {
         for (lane, &p) in h.iter_mut().zip(g) {
             *lane = (*lane ^ u64::from(p & 0x00FF_FFFF)).wrapping_mul(PRIME);
         }
     }
-    for (lane, &p) in h.iter_mut().zip(groups.remainder()) {
+    for (lane, &p) in h.iter_mut().zip(rest) {
         *lane = (*lane ^ u64::from(p & 0x00FF_FFFF)).wrapping_mul(PRIME);
     }
     h[0] ^ h[1].rotate_left(16) ^ h[2].rotate_left(32) ^ h[3].rotate_left(48)

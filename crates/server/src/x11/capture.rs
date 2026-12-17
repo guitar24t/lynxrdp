@@ -393,13 +393,14 @@ fn copy_pixels(fb: &mut Framebuffer, rect: &Rect, bytes: &[u8], msb_first: bool)
     for (row_idx, y) in (rect.y..rect.bottom()).enumerate() {
         let src = &bytes[row_idx * w * 4..(row_idx + 1) * w * 4];
         let dst = fb.row_mut(y, rect.x, rect.width);
+        let src = src.as_chunks::<4>().0;
         if msb_first {
-            for (d, s) in dst.iter_mut().zip(src.chunks_exact(4)) {
-                *d = u32::from_be_bytes([0, s[1], s[2], s[3]]);
+            for (d, &[_, r, g, b]) in dst.iter_mut().zip(src) {
+                *d = u32::from_be_bytes([0, r, g, b]);
             }
         } else {
-            for (d, s) in dst.iter_mut().zip(src.chunks_exact(4)) {
-                *d = u32::from_le_bytes([s[0], s[1], s[2], 0]);
+            for (d, &[b, g, r, _]) in dst.iter_mut().zip(src) {
+                *d = u32::from_le_bytes([b, g, r, 0]);
             }
         }
     }
