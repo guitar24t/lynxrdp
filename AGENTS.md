@@ -333,10 +333,14 @@ not a style question.
   candidate, so `v0.1.0-rc.6` would compare as *older* than a build that
   reported `0.1.0`. To exercise the updater locally, build with a fake older
   tag: `LYNXRDP_RELEASE_TAG=v0.1.0-rc.1 cargo run -p lynxrdp-client --bin lynxrdp`.
-- **`ureq` is pinned to `~3.2` to hold the 1.80 `rust-version`.** 3.4 raises
-  its own floor to 1.85. Lift both together or neither; with `resolver = "2"`
-  the version choice is not MSRV-aware, so a bare `"3"` silently breaks the
-  promise the manifest makes.
+- **`rust-version` is the stable release current when it was last raised.**
+  CI builds only with the newest stable, so a floor below that is a claim
+  nothing checks: under resolver 2 the manifest said 1.80 while the lockfile
+  had come to need 1.88, and an `ureq` pin meant to hold 1.80 was holding
+  nothing. The workspace is on resolver 3 now, which prefers dependency
+  versions that build on the declared floor, so raise `rust-version` when
+  you move the toolchain on and let `cargo update` follow it -- not the other
+  way round.
 - **Package versions come from the release tag.** `package-server.sh` turns
   `v0.1.0-rc.26` into nfpm's `version 0.1.0` plus `prerelease rc.26`, so the
   package is `0.1.0~rc.26-1`; dpkg and rpm both rank the tilde below the bare

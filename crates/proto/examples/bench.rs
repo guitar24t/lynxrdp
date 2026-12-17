@@ -86,7 +86,7 @@ fn split_panes(scroll: u32, tick: u32) -> Framebuffer {
     let right = Rect::new(W / 2, 28, W / 2, H - 52);
     fb.copy_rect_from(&other, &right);
     fb.fill(&Rect::new(W / 2 - 2, 28, 2, H - 52), CHROME);
-    fb.fill(&cursor(), if tick % 2 == 0 { INK[0] } else { BG });
+    fb.fill(&cursor(), if tick.is_multiple_of(2) { INK[0] } else { BG });
     fb
 }
 

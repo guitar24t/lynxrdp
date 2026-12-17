@@ -1,5 +1,8 @@
 [workspace]
-resolver = "2"
+# Resolver 3 prefers dependency versions that build on `rust-version` below.
+# Under resolver 2 that floor was a promise nothing enforced: the manifest
+# still said 1.80 when the lockfile had come to need 1.88.
+resolver = "3"
 members = [
     "crates/proto",
     "crates/filecopy",
@@ -10,7 +13,9 @@ members = [
 [workspace.package]
 version = "0.1.5"
 edition = "2021"
-rust-version = "1.80"
+# The stable release current when this was last raised. CI builds only with
+# the newest stable, so a floor below that would be a claim nothing tests.
+rust-version = "1.100"
 license = "MIT"
 repository = "https://github.com/guitar24t/lynxrdp"
 authors = ["LynxRDP contributors"]

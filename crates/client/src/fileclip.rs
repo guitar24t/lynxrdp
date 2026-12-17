@@ -855,8 +855,10 @@ mod tests {
     /// Read a CF_HDROP block back into the names it offers.
     fn names_in(blob: &[u8]) -> Vec<String> {
         let units: Vec<u16> = blob[DROPFILES_SIZE as usize..]
-            .chunks_exact(2)
-            .map(|c| u16::from_ne_bytes(c.try_into().unwrap()))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_ne_bytes(c))
             .collect();
         // The list ends with a NUL of its own, so the final split is empty.
         units[..units.len() - 1]

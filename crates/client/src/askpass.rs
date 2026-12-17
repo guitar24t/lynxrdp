@@ -217,8 +217,7 @@ fn ssh_env_from(
     askpass: Option<&OsStr>,
     require: Option<&OsStr>,
 ) -> Vec<(String, String)> {
-    // `is_none_or` would say this, and is newer than the crate's MSRV.
-    let unset = |v: Option<&OsStr>| !matches!(v, Some(v) if !v.is_empty());
+    let unset = |v: Option<&OsStr>| v.is_none_or(OsStr::is_empty);
     let mut env = Vec::new();
     if unset(askpass) {
         let Some(exe) = exe.to_str() else {

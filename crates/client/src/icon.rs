@@ -32,8 +32,10 @@ pub fn load() -> Option<Icon> {
     let rgba = match info.color_type {
         png::ColorType::Rgba => buf,
         png::ColorType::Rgb => buf
-            .chunks_exact(3)
-            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
             .collect(),
         _ => return None,
     };
@@ -64,7 +66,7 @@ mod tests {
         // structural check above and still show nothing.
         let icon = load().unwrap();
         assert!(
-            icon.rgba.chunks_exact(4).any(|p| p[3] > 0),
+            icon.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
             "every pixel is transparent"
         );
     }
