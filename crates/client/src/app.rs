@@ -1381,7 +1381,7 @@ impl App {
                 let mut endpoint = endpoint;
                 let result = endpoint
                     .connect()
-                    .and_then(|s| Client::from_stream(s.into_tcp(), &opts, Some(reader_waker)));
+                    .and_then(|s| Client::from_stream(s, &opts, Some(reader_waker)));
                 // The endpoint goes back whatever happened, so a failed
                 // attempt does not take a live tunnel with it.
                 let _ = tx.send((endpoint, result));

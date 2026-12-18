@@ -56,6 +56,23 @@ pub struct Target {
     pub home: Option<PathBuf>,
 }
 
+/// Written out so that keys held in memory are counted, never printed.
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("host", &self.host)
+            .field("user", &self.user)
+            .field("port", &self.port)
+            .field("options", &self.options)
+            .field("read_config", &self.read_config)
+            .field("use_agent", &self.use_agent)
+            .field("known_hosts", &self.known_hosts)
+            .field("keys", &self.keys.len())
+            .field("home", &self.home)
+            .finish()
+    }
+}
+
 impl Target {
     /// A desktop target: the configuration file, the agent, OpenSSH's
     /// `known_hosts`.
@@ -619,10 +636,14 @@ mod proxy {
     use super::Io;
 
     pub(super) fn proxy_command(command: &str) -> Result<Box<dyn Io>> {
+        // CREATE_NO_WINDOW: a console program started from a GUI process
+        // with no console of its own is given a visible one, which would sit
+        // open for as long as the connection did. Its stdin and stdout are
+        // pipes, so it needs none.
         #[cfg(windows)]
         let mut cmd = {
             let mut c = tokio::process::Command::new("cmd");
-            c.arg("/C").arg(command);
+            c.arg("/C").arg(command).creation_flags(0x0800_0000);
             c
         };
         #[cfg(not(windows))]

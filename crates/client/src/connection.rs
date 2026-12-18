@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
+
+use crate::tunnel::LocalStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -497,13 +499,14 @@ impl Client {
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> Result<Self> {
         let stream = TcpStream::connect_timeout(&addr, opts.timeout)
+            .map(LocalStream::Tcp)
             .with_context(|| format!("connecting to {addr}"))?;
         Self::from_stream(stream, opts, wake)
     }
 
     /// Handshake over an already connected stream.
     pub fn from_stream(
-        stream: TcpStream,
+        stream: LocalStream,
         opts: &ConnectOptions,
         wake: Option<Box<dyn Fn() + Send>>,
     ) -> Result<Self> {

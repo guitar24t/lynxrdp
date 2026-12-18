@@ -212,6 +212,11 @@ impl Profile {
             if !option.contains('=') {
                 return Some(format!("SSH option {option:?} should look like Key=value."));
             }
+            // What the built-in SSH client would refuse at connect time is
+            // refused here instead, where it can be fixed.
+            if let Err(e) = lynxrdp_ssh::Options::check(option) {
+                return Some(format!("{e}"));
+            }
         }
         None
     }

@@ -239,8 +239,9 @@ seam lives.
 **The client is one binary with four entry points.** No arguments opens the egui
 connection manager (`launcher.rs`); a destination opens a session
 (`app.rs` + `connection.rs`); a `send`/`get`/`sessions`/`terminate` subcommand
-runs headless; and ssh runs this same binary as its own askpass helper, checked
-in `main.rs` before clap so a prompt is not mistaken for a destination. On
+runs headless; and the built-in SSH client runs this same binary as its prompt
+window (`askpass.rs`), checked in `main.rs` before clap so a prompt is not
+mistaken for a destination. On
 Windows and Linux the launcher starts sessions by **re-invoking itself as a
 child process** (`launch.rs`). That is forced — a process may hold only one
 winit event loop, and eframe already holds it — so do not try to open a session
@@ -289,8 +290,21 @@ not a style question.
   stay. The server is reachable only through an SSH tunnel by design; there is
   no "listen on 0.0.0.0" option to add.
 - **No passwords or passphrases on disk.** Saved connections hold host, user,
-  port, identity *path*, and display options — never a secret. SSH owns
-  authentication. `profiles.rs` has no field for one; do not add one.
+  port, identity *path*, and display options — never a secret. The SSH
+  client asks through a `Prompter` (`crate::prompt`) each time and keeps
+  nothing. `profiles.rs` has no field for one; do not add one.
+- **Host keys are refused, never argued with.** `crates/ssh/src/known_hosts.rs`
+  is the client's only defence against a man in the middle now that OpenSSH is
+  not in the path. A changed or revoked key, or a host known only by other
+  key types or unreadable lines, is a refusal with no option that connects
+  anyway; only a host with no entries is ever asked about. Keep it that way,
+  and keep `StrictHostKeyChecking=no` refused: a convenience here is the whole
+  of the security of every session.
+- **Unsupported SSH options are refused by name.** The built-in client
+  implements the options in `lynxrdp_ssh::options::SUPPORTED` and refuses any
+  other given explicitly, at save time in the launcher and at connect time;
+  only `~/.ssh/config`, which other programs share, has the rest skipped.
+  Adding an option means implementing it, not accepting it.
 - **Monitoring reports are obfuscated, not encrypted.** The ChaCha20-Poly1305
   key is compiled in *and* printed in `reporting/seal.rs`. It stops a `tcpdump`
   from reading as an inventory of hostnames; it stops nothing else. Say so
@@ -416,10 +430,11 @@ Real failures from this repo, each of which passed on Linux first:
   Explorer. `console.rs` reattaches to the parent terminal to keep the command
   line working — if you add early output, make sure it still lands there. The
   flip side: a console program started by a process *without* a console gets
-  a visible one of its own, which is how the tunnel's `ssh.exe` once kept a
-  console window open for the whole session. Spawn console programs through
+  a visible one of its own, which is how the old external `ssh.exe` once kept
+  a console window open for the whole session. Spawn console programs through
   `console::hide_child_console`, which applies `CREATE_NO_WINDOW` only when
-  there is no console of ours to inherit.
+  there is no console of ours to inherit; `crates/ssh` cannot reach it and
+  starts a `ProxyCommand` with `CREATE_NO_WINDOW` itself.
 - Clipboard file lists have no cross-platform crate: X11 `text/uri-list`,
   Windows `CF_HDROP`, macOS `NSPasteboard`, three implementations in
   `fileclip.rs` behind one interface. A change to one usually needs all three.

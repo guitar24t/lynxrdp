@@ -6,29 +6,27 @@ use super::*;
 use crate::{launcher::Launcher, profiles::Profile};
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 type Connected = (Client, AppOptions, Session);
 
 pub fn run(path: Option<PathBuf>, initial: Option<Connected>) -> Result<Option<String>> {
     let event_loop = EventLoop::<Wake>::with_user_event().build()?;
-    // The relay is a convenience, not a requirement: without it ssh's
-    // prompts open in a window of their own, which is what every other
-    // platform gets. A socket that cannot be created -- an over-long or
-    // missing `TMPDIR`, most likely -- must not keep the connection manager
-    // from opening at all.
-    #[cfg(unix)]
-    let broker = path
-        .as_ref()
-        .and_then(|_| match crate::askpass::broker::Broker::new() {
-            Ok(broker) => Some(broker),
-            Err(e) => {
-                log::warn!("passphrase prompts will open in a separate window: {e}");
-                None
+    // SSH's questions from every connection this application makes are
+    // shown in the manager window. A question arrives on a connection's
+    // worker thread, so it wakes the loop through the proxy. Only when there
+    // is a manager to show them in: a session opened straight from a
+    // terminal asks on that terminal.
+    let broker = path.as_ref().map(|_| {
+        let proxy = Mutex::new(event_loop.create_proxy());
+        crate::askpass::broker::Broker::new(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(Wake);
             }
-        });
+        })
+    });
     let mut desktop = Desktop {
-        #[cfg(unix)]
         broker,
         launcher: path.map(|path| {
             let mut launcher = Launcher::new(path);
@@ -57,7 +55,6 @@ struct Pending {
 }
 
 struct Desktop {
-    #[cfg(unix)]
     broker: Option<crate::askpass::broker::Broker>,
     launcher: Option<Launcher>,
     manager: Option<ManagerWindow>,
@@ -96,9 +93,9 @@ impl Desktop {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let proxy = self.proxy.clone();
         // Made here rather than on the worker so the kill handle exists
-        // before the endpoint leaves this thread; the broker's socket reaches
-        // ssh through `askpass::ssh_env`, like every other ssh this process
-        // starts.
+        // before the endpoint leaves this thread. Its questions reach the
+        // broker through `prompt::prompter`, like every other SSH
+        // connection this process makes.
         let endpoint = endpoint_for(&profile);
         self.pending.push(Pending {
             name: profile.name.clone(),
@@ -113,7 +110,6 @@ impl Desktop {
     }
 
     fn poll(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(unix)]
         if self.broker.as_mut().is_some_and(|b| b.poll()) {
             if let Some(manager) = &self.manager {
                 manager.window.set_visible(true);
@@ -175,7 +171,8 @@ impl Desktop {
     }
 }
 
-/// The way to a profile's server. No I/O: ssh starts on `connect`.
+/// The way to a profile's server. No I/O: the SSH connection is made on
+/// `connect`.
 fn endpoint_for(profile: &Profile) -> Endpoint {
     use crate::tunnel::{RemoteTarget, TunnelConfig};
     Endpoint::ssh(
@@ -185,8 +182,7 @@ fn endpoint_for(profile: &Profile) -> Endpoint {
             identity: profile.identity.clone(),
             options: profile.ssh_options.clone(),
             remote: RemoteTarget::Port(profile.remote_port.unwrap_or(lynxrdp_proto::DEFAULT_PORT)),
-            env: crate::askpass::ssh_env(),
-            ..Default::default()
+            prompter: crate::prompt::prompter(),
         },
         Duration::from_secs(120),
     )
@@ -203,7 +199,7 @@ fn connect_profile(
     };
     let (waker, slot) = make_waker();
     *slot.lock().unwrap() = Some(proxy.clone());
-    let client = Client::from_stream(endpoint.connect()?.into_tcp(), &connect, Some(waker))?;
+    let client = Client::from_stream(endpoint.connect()?, &connect, Some(waker))?;
     Ok((
         client,
         AppOptions {
@@ -278,7 +274,6 @@ impl ApplicationHandler<Wake> for Desktop {
             let manager = self.manager.as_mut().unwrap();
             match event {
                 WindowEvent::CloseRequested => {
-                    #[cfg(unix)]
                     if self.broker.as_mut().is_some_and(|broker| broker.cancel()) {
                         manager.window.request_redraw();
                         return;
@@ -291,11 +286,7 @@ impl ApplicationHandler<Wake> for Desktop {
                 }
                 WindowEvent::RedrawRequested => {
                     if let Some(launcher) = &mut self.launcher {
-                        match manager.draw(
-                            launcher,
-                            #[cfg(unix)]
-                            self.broker.as_mut(),
-                        ) {
+                        match manager.draw(launcher, self.broker.as_mut()) {
                             Ok(true) => event_loop.exit(),
                             Ok(false) => {}
                             Err(e) => self.report(format!("Drawing connection manager: {e:#}")),
@@ -339,7 +330,6 @@ impl ApplicationHandler<Wake> for Desktop {
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(unix)]
         self.broker.take();
         // Kill first, wait second. The wait is for a worker to notice that
         // its ssh is already gone and return, which is quick; a wait for the
@@ -421,7 +411,7 @@ impl ManagerWindow {
     fn draw(
         &mut self,
         launcher: &mut Launcher,
-        #[cfg(unix)] mut broker: Option<&mut crate::askpass::broker::Broker>,
+        mut broker: Option<&mut crate::askpass::broker::Broker>,
     ) -> Result<bool> {
         if !self.drawable() {
             return Ok(false);
@@ -440,7 +430,6 @@ impl ManagerWindow {
             .insert(egui::ViewportId::ROOT, self.info.clone());
         let mut output = self.ctx.run(input, |ctx| {
             launcher.draw(ctx);
-            #[cfg(unix)]
             if let Some(broker) = broker.as_deref_mut() {
                 broker.show(ctx);
             }

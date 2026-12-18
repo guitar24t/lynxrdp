@@ -1,0 +1,207 @@
+//! Who the built-in SSH client asks, in this process.
+//!
+//! Three answers, picked once per connection by [`prompter`]:
+//!
+//! * A broker in this process ([`crate::askpass::broker`], macOS): the
+//!   question is shown in the connection manager's window.
+//! * A process the connection manager started (Windows, Linux): the question
+//!   is put by this binary run as a helper, which opens one small window of
+//!   its own -- see [`crate::askpass`] for why it cannot be this process.
+//! * Anything else, a session or a `send`/`get`/`sessions` typed at a
+//!   terminal: the question is asked on that terminal, a passphrase without
+//!   echo.
+//!
+//! None of them stores an answer, and each answer is held in zeroizing memory
+//! from the moment it reaches this process.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use lynxrdp_ssh::{HostKeyQuestion, Prompter, Zeroizing};
+
+use crate::askpass::{self, Kind};
+
+/// The prompter for an SSH connection made now, in this process.
+pub fn prompter() -> Arc<dyn Prompter> {
+    if let Some(broker) = askpass::broker::active() {
+        return Arc::new(broker);
+    }
+    if askpass::wanted() {
+        return Arc::new(WindowPrompter);
+    }
+    Arc::new(TerminalPrompter)
+}
+
+/// Asks by running this binary as the prompt helper.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WindowPrompter;
+
+impl WindowPrompter {
+    /// The helper invocation. Its environment gains the two markers and
+    /// nothing else: no path, no file, nothing that would outlive the answer.
+    fn command(exe: &Path, kind: Kind, prompt: &str) -> Command {
+        let mut cmd = Command::new(exe);
+        cmd.arg(prompt)
+            .env(askpass::HELPER_MARKER, "1")
+            .env(
+                askpass::KIND_ENV,
+                match kind {
+                    Kind::Confirm => "confirm",
+                    Kind::Secret => "secret",
+                },
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        cmd
+    }
+
+    fn ask(kind: Kind, prompt: &str) -> Option<Zeroizing<String>> {
+        let Some(exe) = crate::exe_path() else {
+            log::warn!("cannot find this executable, so there is no window to ask in");
+            return None;
+        };
+        let output = match Self::command(exe, kind, prompt).output() {
+            Ok(o) => o,
+            Err(e) => {
+                log::warn!("could not open a window to ask for credentials: {e}");
+                return None;
+            }
+        };
+        let mut stdout = Zeroizing::new(output.stdout);
+        if !output.status.success() {
+            return None;
+        }
+        let mut text = String::from_utf8(std::mem::take(&mut *stdout)).ok()?;
+        while text.ends_with(['\n', '\r']) {
+            text.pop();
+        }
+        Some(Zeroizing::new(text))
+    }
+}
+
+impl Prompter for WindowPrompter {
+    fn secret(&self, prompt: &str, _echo: bool) -> Option<Zeroizing<String>> {
+        Self::ask(Kind::Secret, prompt)
+    }
+
+    fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool {
+        Self::ask(Kind::Confirm, &question.text()).is_some_and(|a| a.as_str() == "yes")
+    }
+
+    fn show(&self, text: &str) {
+        // A banner is information, not a question: it goes to the session's
+        // log rather than into a window the user would have to dismiss on
+        // every connection.
+        log::info!("server banner: {text}");
+    }
+}
+
+/// Asks on the controlling terminal.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TerminalPrompter;
+
+impl Prompter for TerminalPrompter {
+    fn secret(&self, prompt: &str, echo: bool) -> Option<Zeroizing<String>> {
+        let prompt = with_space(prompt);
+        if echo {
+            terminal::read_line(&prompt).map(Zeroizing::new)
+        } else {
+            rpassword::prompt_password(prompt).ok().map(Zeroizing::new)
+        }
+    }
+
+    fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool {
+        // Only the word, as OpenSSH insists: "y" is too easy to type by
+        // accident into a question this important.
+        let mut prompt = format!("{} (yes/no) ", question.text());
+        for _ in 0..3 {
+            match terminal::read_line(&prompt).as_deref().map(str::trim) {
+                Some("yes") => return true,
+                Some("no") | None => return false,
+                Some(_) => prompt = "Please type 'yes' or 'no': ".to_string(),
+            }
+        }
+        false
+    }
+
+    fn show(&self, text: &str) {
+        eprintln!("{text}");
+    }
+}
+
+/// A prompt ends in a space before the cursor, as the server may not have
+/// put one there itself.
+fn with_space(prompt: &str) -> String {
+    if prompt.ends_with(char::is_whitespace) {
+        prompt.to_string()
+    } else {
+        format!("{prompt} ")
+    }
+}
+
+/// One line read from the terminal itself, so a redirected stdin cannot
+/// answer a question meant for the person at the keyboard.
+mod terminal {
+    use std::io::{BufRead, BufReader, Write};
+
+    #[cfg(windows)]
+    const INPUT: &str = "CONIN$";
+    #[cfg(windows)]
+    const OUTPUT: &str = "CONOUT$";
+    #[cfg(not(windows))]
+    const INPUT: &str = "/dev/tty";
+    #[cfg(not(windows))]
+    const OUTPUT: &str = "/dev/tty";
+
+    pub fn read_line(prompt: &str) -> Option<String> {
+        let input = std::fs::OpenOptions::new().read(true).open(INPUT).ok()?;
+        if let Ok(mut out) = std::fs::OpenOptions::new().write(true).open(OUTPUT) {
+            let _ = out.write_all(prompt.as_bytes());
+            let _ = out.flush();
+        }
+        let mut line = String::new();
+        BufReader::new(input).read_line(&mut line).ok()?;
+        if line.is_empty() {
+            return None;
+        }
+        while line.ends_with(['\n', '\r']) {
+            line.pop();
+        }
+        Some(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helper_is_told_its_question_and_nothing_else() {
+        let cmd = WindowPrompter::command(Path::new("/opt/lynxrdp"), Kind::Confirm, "Trust it?");
+        assert_eq!(cmd.get_program(), "/opt/lynxrdp");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["Trust it?"]);
+        // The rule this module is under, asserted where someone adding a
+        // "remember me" would have to delete it: the helper learns the
+        // question and its kind, and no path, file or other value.
+        let env: Vec<_> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.and_then(|v| v.to_str())))
+            .collect();
+        assert_eq!(env.len(), 2, "{env:?}");
+        assert!(env.contains(&(askpass::HELPER_MARKER, Some("1"))));
+        assert!(env.contains(&(askpass::KIND_ENV, Some("confirm"))));
+        let secret = WindowPrompter::command(Path::new("/opt/lynxrdp"), Kind::Secret, "Password:");
+        assert!(secret
+            .get_envs()
+            .any(|(k, v)| k == askpass::KIND_ENV && v == Some("secret".as_ref())));
+    }
+
+    #[test]
+    fn prompts_end_in_a_space() {
+        assert_eq!(with_space("Password:"), "Password: ");
+        assert_eq!(with_space("Code: "), "Code: ");
+    }
+}

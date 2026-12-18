@@ -238,13 +238,47 @@ confirmed termination in its Running Desktops window.
 
 `crates/client/src/connection.rs` is a UI-free protocol client used by the
 GUI and by the tests. `app.rs` is a winit `ApplicationHandler` on top of it.
-`tunnel.rs` runs the system `ssh` with `-N -L … -o ExitOnForwardFailure=yes`
-and waits for the local end of the forward to accept connections (which
-OpenSSH only does after authentication succeeded). That end is a Unix socket
-in a `0700` directory wherever OpenSSH supports one and `--local-port` has not
-asked for a fixed port, because a loopback port belongs to nobody for the whole
-authentication window and, once bound, is reachable by every process of every
-user on the machine.
+
+### SSH
+
+The client speaks SSH itself (`crates/ssh`, on `russh`), on every platform:
+iOS cannot start another program and Android ships no `ssh`, and one
+implementation everywhere cannot drift from another. `tunnel.rs` makes an SSH
+connection and opens a `direct-tcpip` channel to the server's loopback port
+(or a `direct-streamlocal` one to its socket) for each connection the client
+makes; a reconnection opens a new channel on the same SSH connection while it
+lives, and makes the SSH connection again when it has gone. The channel comes
+back as a `ChannelStream`, which does what `connection.rs` asks of a socket --
+clones, read and write timeouts, a shutdown that wakes a blocked reader -- so
+the protocol client cannot tell the difference. There is **no local listening
+socket**: the forward ends inside this process, so there is no port or socket
+path for another process, or another user, to reach in place of the client.
+
+The SSH crate's API is synchronous over a small private tokio runtime, because
+everything above it is threads. What OpenSSH used to own is now its own,
+written out rather than left to library defaults:
+
+* `known_hosts.rs` checks host keys against `~/.ssh/known_hosts` (hashed
+  entries, `[host]:port`, patterns and negation, `@revoked`, `HostKeyAlias`).
+  A changed key, a revoked one, and a host known only by keys of other types
+  or by lines that cannot be read are all refusals, never questions; the key
+  types a host is known by are offered first in the handshake, so an honest
+  server always answers with the key on file. Only a host with no entries is
+  asked about, and recorded if accepted.
+* `auth.rs` authenticates in OpenSSH's order -- keys held in memory (the
+  mobile apps'), the agent, key files, keyboard-interactive, password --
+  following partial success for key-and-code setups. A key file is offered
+  before it is used, so only the key the server accepts has its passphrase
+  asked for.
+* `options.rs` and `config.rs` take a fixed set of OpenSSH options from a
+  saved connection, the command line and `~/.ssh/config` (with `Include`,
+  without `Match`). An explicit option outside the set is refused by name.
+
+Questions go through a `Prompter`. `crate::prompt` picks one per process: the
+macOS broker (shown in the manager window), a helper window (this binary run
+as a separate process, since a session on Windows or Linux makes its first
+connection before it has a window and a process may create only one event
+loop), or the terminal.
 
 Nothing on the winit thread waits for the network. Sends are queued to a writer
 thread (`outbound.rs`) behind a bound on both messages and bytes, and an
@@ -277,8 +311,9 @@ session window in a single event loop (`app/desktop.rs`, reached from
 spawning anything -- so anything that assumes a child process on this path
 (a pid, an exit status, a tail of the session's stderr) is inert there.
 
-`profiles.rs` holds no credentials of any kind. SSH owns authentication, and
-a second, weaker copy of it on disk would be a liability with no benefit.
+`profiles.rs` holds no credentials of any kind. The SSH client asks for what
+it needs at connect time, and a second, weaker copy of it on disk would be a
+liability with no benefit.
 
 `update/` is the connection manager's self-updater, and it lives on the
 launcher side only — the menus that could offer an update are the launcher's,
@@ -347,8 +382,11 @@ scheme need not be a flag day.
 * `crates/server/tests/daemon.rs` runs `lynxrdpd --allow-non-root` and
   checks identification, handoff, session reuse and policy rejections.
 * `crates/server/tests/tunnel_e2e.rs` stands up a throwaway `sshd` and
-  connects through a real `ssh -L` forward. It is the only test that
-  exercises the transport the product actually ships over.
+  connects through it with the built-in SSH client, to a real session. It is
+  the only test that exercises the transport the product actually ships
+  over end to end; `crates/ssh/tests` cover the SSH client itself, against
+  russh's own server in-process (every policy case) and a private OpenSSH
+  sshd (key types, forwards, exec, ProxyCommand).
 * CI builds the client on Windows, macOS (Apple Silicon) and Linux
   (x86_64, aarch64), builds the `.deb`/`.rpm`, installs the `.deb` and
   checks the service starts.

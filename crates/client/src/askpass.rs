@@ -1,37 +1,28 @@
-//! Answering ssh's prompts in a window.
+//! Asking SSH's questions in a window.
 //!
-//! A session started from the connection manager has nowhere to be asked
-//! anything. `launch.rs` gives it a null stdin, a desktop gives it no
-//! controlling terminal, and macOS has no `DISPLAY` for the traditional
-//! X11 askpass to key off. So ssh refuses -- "Host key verification failed",
-//! "Permission denied" -- and the entry point the README points people at
-//! works only for hosts already in `known_hosts` reachable with a
-//! non-interactive key. The command line, meanwhile, prompts perfectly well.
+//! The built-in SSH client (`lynxrdp_ssh`) asks for passphrases, passwords,
+//! one-time codes and new host keys through a `Prompter`; `crate::prompt`
+//! picks which. A session started from a terminal asks on that terminal. A
+//! session the connection manager started has no terminal, and on Windows and
+//! Linux no window yet either -- the first connection is made before the
+//! session window opens -- and it cannot open one just to ask: a process may
+//! create only one winit event loop in its life, and the session window needs
+//! it. So the question goes to this same binary, run as a separate process
+//! that opens one small window, asks, and prints the answer. On macOS, where
+//! one application hosts the manager and every session, the question is shown
+//! in the manager window instead ([`broker`]), and no process is started.
 //!
-//! OpenSSH already has the hook for this: `SSH_ASKPASS` names a program it
-//! runs as `<program> "<prompt>"` and reads the answer from, and
-//! `SSH_ASKPASS_REQUIRE=force` (8.4 and later) makes it prefer that program
-//! over `/dev/tty`. This module is that program. It is this same binary --
-//! `main` checks for it before it parses arguments, because ssh passes the
-//! prompt as a bare positional argument -- run as a separate process, which
-//! it has to be: eframe holds the launcher's winit event loop and a process
-//! gets only one.
-//!
-//! Two things it deliberately does not do.
+//! The helper is recognised by [`HELPER_MARKER`] in its environment, set only
+//! on the child this client starts, and is told what kind of question it has
+//! by [`KIND_ENV`] rather than having to guess from the wording.
 //!
 //! It stores nothing. No cache, no keychain, no "remember this". A passphrase
-//! lives in this process for as long as the window is open and goes to ssh
-//! down a pipe; the client's no-secrets-on-disk rule has no exception for
-//! convenience, and an askpass that quietly kept a copy would be the largest
-//! one imaginable.
-//!
-//! And it is wired up *only* for sessions the connection manager started,
-//! through an environment marker the launcher sets on itself and its children
-//! inherit. A session typed at a terminal keeps prompting at that terminal,
-//! where the user is already looking.
+//! lives in the helper for as long as the window is open and goes back down a
+//! pipe; the client's no-secrets-on-disk rule has no exception for
+//! convenience, and a prompt that quietly kept a copy would be the largest one
+//! imaginable.
 
-use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::ffi::OsString;
 
 use eframe::egui;
 
@@ -41,11 +32,14 @@ use crate::theme;
 /// it starts. Its presence is the whole of "this session came from the GUI".
 pub const GUI_MARKER: &str = "LYNXRDP_GUI_ASKPASS";
 
-/// Set on the `ssh` process, and so present in the environment ssh hands the
-/// askpass program. Its presence is the whole of "this invocation is the
-/// helper", which is why it is checked before the argument parser sees a
-/// prompt that looks nothing like a command line.
+/// Set on the helper process alone. Its presence is the whole of "this
+/// invocation is the helper", which is why it is checked before the argument
+/// parser sees a prompt that looks nothing like a command line.
 pub const HELPER_MARKER: &str = "LYNXRDP_ASKPASS";
+
+/// Set beside [`HELPER_MARKER`]: `confirm` for a host key question, anything
+/// else (or nothing) for something to type.
+pub const KIND_ENV: &str = "LYNXRDP_ASKPASS_KIND";
 
 /// What the prompt is asking for, which decides what the window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +89,12 @@ pub fn classify(prompt: &str) -> Kind {
 /// launcher was started from instead.
 pub fn run_if_helper() -> Option<i32> {
     let prompt = helper_prompt(std::env::var_os(HELPER_MARKER), std::env::args_os())?;
-    #[cfg(unix)]
-    let answer = match std::env::var_os(broker::SOCKET_ENV) {
-        Some(path) => broker::request(std::path::Path::new(&path), &prompt),
-        None => ask(&prompt),
+    let kind = match std::env::var(KIND_ENV).as_deref() {
+        Ok("confirm") => Kind::Confirm,
+        Ok(_) => Kind::Secret,
+        Err(_) => classify(&prompt),
     };
-    #[cfg(not(unix))]
-    let answer = ask(&prompt);
+    let answer = ask(&prompt, kind);
     match answer {
         Some(mut answer) => {
             // Written by hand rather than with println!, which panics on a
@@ -122,8 +115,7 @@ pub fn run_if_helper() -> Option<i32> {
             unsafe { answer.as_mut_vec().fill(0) };
             Some(0)
         }
-        // A non-zero exit is how an askpass says "no answer"; ssh then fails
-        // the authentication rather than waiting.
+        // A non-zero exit is how the helper says "no answer".
         None => Some(1),
     }
 }
@@ -168,78 +160,9 @@ pub fn mark_launcher() {
     std::env::set_var(GUI_MARKER, "1");
 }
 
-/// Whether this session should route ssh's prompts through the GUI helper.
+/// Whether this process should ask in a window rather than on a terminal.
 pub fn wanted() -> bool {
     std::env::var_os(GUI_MARKER).is_some()
-}
-
-/// The environment to add to `ssh` so it asks us.
-///
-/// Empty when this is not a GUI session, when we cannot find our own
-/// executable, or when the user has already chosen an askpass -- a desktop
-/// that ships one, or a line in the user's profile, is a deliberate choice
-/// and outranks ours.
-pub fn ssh_env() -> Vec<(String, String)> {
-    if !wanted() {
-        return Vec::new();
-    }
-    // The path captured at startup rather than `current_exe`: after an
-    // in-place update the latter names an unlinked file, and ssh would be
-    // told to run a helper that no longer exists.
-    let Some(exe) = crate::exe_path() else {
-        log::warn!("cannot find this executable, so ssh's prompts have nowhere to go");
-        return Vec::new();
-    };
-    #[allow(unused_mut)]
-    let mut env = ssh_env_from(
-        exe,
-        std::env::var_os("SSH_ASKPASS").as_deref(),
-        std::env::var_os("SSH_ASKPASS_REQUIRE").as_deref(),
-    );
-    // Where a broker is running -- macOS, where one process hosts the manager
-    // and every session -- the helper relays to it rather than opening a
-    // window of its own, and it finds the socket in the environment ssh
-    // hands it. Added here, on the way every ssh this process starts goes
-    // through, so the Running Desktops window's ssh gets it as well as a
-    // desktop connection's; it used to be pushed at one call site only, and
-    // the other prompted from a second application. Only with our own
-    // helper, though: a user's chosen askpass has no use for it.
-    #[cfg(unix)]
-    if env.iter().any(|(key, _)| key == HELPER_MARKER) {
-        env.extend(broker::env());
-    }
-    env
-}
-
-/// The pure half of [`ssh_env`].
-fn ssh_env_from(
-    exe: &Path,
-    askpass: Option<&OsStr>,
-    require: Option<&OsStr>,
-) -> Vec<(String, String)> {
-    let unset = |v: Option<&OsStr>| v.is_none_or(OsStr::is_empty);
-    let mut env = Vec::new();
-    if unset(askpass) {
-        let Some(exe) = exe.to_str() else {
-            // ssh execs the value as a path; a lossy conversion would name a
-            // different file, or none.
-            return Vec::new();
-        };
-        env.push(("SSH_ASKPASS".to_string(), exe.to_string()));
-        // The marker travels with it so the helper, three processes away,
-        // knows what it is. Setting it here rather than on ourselves keeps it
-        // out of everything else this process might start.
-        env.push((HELPER_MARKER.to_string(), "1".to_string()));
-    }
-    // "force" is what makes this work at all on macOS: without it OpenSSH
-    // uses an askpass only when there is no tty *and* DISPLAY is set, and a
-    // Mac has no DISPLAY. It also covers the launcher started from a
-    // terminal, where the session inherits a controlling terminal it has no
-    // window for and ssh would prompt on /dev/tty, invisibly.
-    if unset(require) {
-        env.push(("SSH_ASKPASS_REQUIRE".to_string(), "force".to_string()));
-    }
-    env
 }
 
 // ---- the window ------------------------------------------------------
@@ -250,8 +173,7 @@ fn ssh_env_from(
 const WIDTH: f32 = 560.0;
 
 /// Put `prompt` to the user; `None` if they cancelled.
-fn ask(prompt: &str) -> Option<String> {
-    let kind = classify(prompt);
+fn ask(prompt: &str, kind: Kind) -> Option<String> {
     let answer = std::sync::Arc::new(std::sync::Mutex::new(None));
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -334,7 +256,6 @@ fn height_for(prompt: &str, kind: Kind) -> f32 {
     chrome + lines * 20.0
 }
 
-#[cfg(unix)]
 pub(crate) mod broker;
 
 /// The secret field's id, fixed so that its state can be found afterwards.
@@ -634,62 +555,5 @@ mod tests {
             None
         );
         assert_eq!(helper_prompt(marked(), argv(&["lynxrdp", "   "])), None);
-    }
-
-    #[test]
-    fn ssh_is_pointed_at_this_binary_and_told_to_use_it() {
-        let env = ssh_env_from(Path::new("/opt/lynxrdp/bin/lynxrdp"), None, None);
-        let get = |k: &str| {
-            env.iter()
-                .find(|(key, _)| key == k)
-                .map(|(_, v)| v.as_str())
-        };
-        assert_eq!(get("SSH_ASKPASS"), Some("/opt/lynxrdp/bin/lynxrdp"));
-        assert_eq!(get(HELPER_MARKER), Some("1"));
-        // Without force, OpenSSH uses an askpass only when DISPLAY is set,
-        // which on macOS it never is.
-        assert_eq!(get("SSH_ASKPASS_REQUIRE"), Some("force"));
-    }
-
-    #[test]
-    fn an_askpass_the_user_already_chose_is_left_alone() {
-        // A desktop that ships ssh-askpass, or a line in a profile, is a
-        // deliberate choice; ours is the fallback, not the override.
-        let env = ssh_env_from(
-            Path::new("/opt/lynxrdp/bin/lynxrdp"),
-            Some(OsStr::new("/usr/bin/ssh-askpass")),
-            None,
-        );
-        assert!(!env.iter().any(|(k, _)| k == "SSH_ASKPASS"));
-        assert!(
-            !env.iter().any(|(k, _)| k == HELPER_MARKER),
-            "the helper marker must not travel without the program that reads it"
-        );
-        // The preference for asking rather than using a tty still applies.
-        assert!(env.iter().any(|(k, _)| k == "SSH_ASKPASS_REQUIRE"));
-
-        let env = ssh_env_from(
-            Path::new("/opt/lynxrdp/bin/lynxrdp"),
-            None,
-            Some(OsStr::new("never")),
-        );
-        assert!(!env.iter().any(|(k, _)| k == "SSH_ASKPASS_REQUIRE"));
-    }
-
-    #[test]
-    fn nothing_is_written_anywhere() {
-        // The rule this module is under, asserted where someone adding a
-        // "remember me" would have to delete it: no path, file or directory
-        // name appears in what we hand ssh, and the only value that is not a
-        // constant is our own executable.
-        let env = ssh_env_from(Path::new("/opt/lynxrdp/bin/lynxrdp"), None, None);
-        assert!(env.len() <= 3);
-        for (key, _) in &env {
-            assert!(
-                matches!(key.as_str(), "SSH_ASKPASS" | "SSH_ASKPASS_REQUIRE")
-                    || key == HELPER_MARKER,
-                "unexpected variable {key}"
-            );
-        }
     }
 }

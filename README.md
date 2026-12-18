@@ -12,7 +12,7 @@ your SSH credentials.
 
 ```
  workstation                                  server (Linux)
- ┌──────────────┐   ssh -L 3390:127.0.0.1:3390   ┌─────────────────────────┐
+ ┌──────────────┐   SSH, forwarding to 3390      ┌─────────────────────────┐
  │ lynxrdp  ────┼──────── encrypted ────────────▶│ sshd ─▶ 127.0.0.1:3390   │
  │ (client GUI) │                                │          │ lynxrdpd      │
  └──────────────┘                                │          ▼ (who is it?)  │
@@ -291,14 +291,13 @@ speak to an older server, but only back to its own protocol floor. If the
 server is older than that, the session is refused with a message naming both
 versions, and the server needs updating too.
 
-### You also need an OpenSSH client
+### No SSH client is needed
 
-* **Windows 10/11**: ships with OpenSSH (`ssh.exe`). Enable it under
-  *Settings → Apps → Optional features* if it is missing.
-* **macOS**: included.
-* **Linux**: `openssh-client` / `openssh-clients`, plus `libxkbcommon-x11`
-  and Mesa's `libGL`/`libEGL`, which the connection manager draws with
-  (the `.deb`/`.rpm` client packages declare all of these).
+The client has its own SSH implementation built in, so nothing else has to
+be installed for it to connect: not `ssh.exe` on Windows, not
+`openssh-client` on Linux. On Linux it does need `libxkbcommon-x11` and
+Mesa's `libGL`/`libEGL`, which the connection manager draws with (the
+`.deb`/`.rpm` client packages declare them).
 
 ## Connecting
 
@@ -310,10 +309,11 @@ of saved connections with **Connect**, **New**, **Edit** and **Delete**.
 Double-clicking a connection opens it.
 
 A saved connection holds the host, user, SSH port, identity file, extra
-`ssh -o` options, the LynxRDP port on the server's loopback interface, screen
+SSH options, the LynxRDP port on the server's loopback interface, screen
 size, magnification, and the fullscreen, dynamic-resize and clipboard
-switches. **It never holds a password or a passphrase**: SSH already owns
-authentication, and there is nothing here worth a second, weaker copy of it.
+switches. **It never holds a password or a passphrase**: the SSH client asks
+for whatever it needs each time it connects, and nothing is worth a second,
+weaker copy of your SSH credentials on disk.
 
 They live in one editable TOML file:
 
@@ -334,10 +334,25 @@ closing the manager leaves running sessions alone.
 lynxrdp user@server.example.org
 ```
 
-That is all. The client runs `ssh -N -L <local>:127.0.0.1:3390 user@server`,
-waits for the tunnel, connects through it and opens a window. Your SSH
-keys, agent, `~/.ssh/config` aliases, jump hosts and multi-factor prompts
-work exactly as for a shell login.
+That is all. The client makes an SSH connection of its own, opens a
+forwarded channel to `127.0.0.1:3390` on the server over it, and opens a
+window. It reads what a shell login would: your keys in `~/.ssh` (asking for
+a passphrase only for the key the server accepts), your agent (`ssh-agent`,
+or on Windows the OpenSSH agent or Pageant), `~/.ssh/config` aliases and its
+`Include`s, `~/.ssh/known_hosts`, jump hosts and multi-factor prompts.
+
+Host keys are checked as OpenSSH checks them, and more strictly in one
+respect. A host seen for the first time shows its fingerprint and is
+recorded in `~/.ssh/known_hosts` only if you accept it. A host whose key no
+longer matches is refused outright, with both fingerprints, and never turned
+into a question; if the key really did change, remove the old entry with
+`ssh-keygen -R host` and connect again.
+
+What the built-in client does not do: Kerberos/GSSAPI logins, PKCS#11
+smartcards, FIDO security keys kept as key files (they work through an
+agent), host certificates, and `Match` blocks in `~/.ssh/config`. If you
+need one of those for a host, connect with `--connect` through a tunnel
+you start yourself with OpenSSH (`ssh -N -L 3390:127.0.0.1:3390 host`).
 
 On Windows the client is a GUI application, so opening it from Explorer never
 flashes up a console. Typed at a prompt it still prints normally — it
@@ -350,7 +365,7 @@ Useful options:
 ```
 lynxrdp -p 2222 user@host           # SSH port
 lynxrdp -i ~/.ssh/work user@host    # identity file
-lynxrdp -o ProxyJump=bastion host   # any ssh -o option (repeatable; the
+lynxrdp -o ProxyJump=bastion host   # an SSH option (repeatable; the
                                     # manager's SSH options field takes them
                                     # one per line, without the -o)
 lynxrdp --size 2560x1440 host       # initial remote screen size
@@ -360,6 +375,15 @@ lynxrdp --remote-socket /run/lynxrdp/lynxrdp.sock host   # if the server
                                     # is configured with listen.unix_socket
 lynxrdp --connect 127.0.0.1:3390    # use a tunnel you started yourself
 ```
+
+The SSH options the client understands are `User`, `Port`, `HostName`,
+`IdentityFile`, `IdentitiesOnly`, `ProxyJump`, `ProxyCommand`,
+`UserKnownHostsFile`, `StrictHostKeyChecking` (`yes`, `ask` or
+`accept-new`; never `no`), `HostKeyAlias`, `ConnectTimeout`,
+`ServerAliveInterval`, `ServerAliveCountMax` and `Compression`. Any other
+option given here or in a saved connection is refused by name rather than
+quietly ignored; in `~/.ssh/config`, which other programs share, other
+options are left for them.
 
 Closing the window disconnects but leaves the session running. Reconnect
 later to pick up where you left off. Connecting again from another device

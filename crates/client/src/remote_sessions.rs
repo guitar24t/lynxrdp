@@ -1,10 +1,20 @@
 //! Session administration over the user's normal SSH authentication.
-use crate::tunnel::{LocalAddr, TunnelConfig};
+//!
+//! A command run on the server over SSH, not a desktop connection: listing
+//! desktops or ending one never attaches to one, so it never displaces a
+//! viewer that is attached.
+use crate::tunnel::{Tunnel, TunnelConfig};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
-use std::io::{Read, Seek, SeekFrom};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// How long the whole exchange may take, prompts included.
+const TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The most of the server's output that is read: a session list is a few
+/// hundred bytes, and an error a line or two.
+const OUTPUT_LIMIT: usize = 1024 * 1024;
+const ERROR_LIMIT: usize = 8192;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct SessionRecord {
@@ -13,88 +23,46 @@ pub struct SessionRecord {
     pub session_id: u64,
     pub listen: Option<String>,
 }
-/// No shell data comes from a profile: only fixed commands and decimal IDs.
-pub fn command(config: &TunnelConfig, terminate: Option<(u32, u64)>) -> Command {
-    let mut cmd = Command::new(&config.ssh_program);
-    cmd.args([
-        "-T",
-        "-o",
-        "ClearAllForwardings=yes",
-        "-o",
-        "RemoteCommand=none",
-    ]);
-    let args = config.args(&LocalAddr::Port(1));
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        if arg == "-N" {
-            continue;
-        }
-        if arg == "-L" {
-            iter.next();
-            continue;
-        }
-        cmd.arg(arg);
-    }
-    cmd.arg(match terminate {
+
+/// The command run on the server. No shell data comes from a profile: only
+/// fixed words and decimal IDs.
+pub fn remote_command(terminate: Option<(u32, u64)>) -> String {
+    match terminate {
         Some((pid, started)) => format!("lynxrdp-session --terminate {pid} --started {started}"),
         None => "lynxrdp-session --list-sessions".into(),
-    });
-    for (key, value) in &config.env {
-        cmd.env(key, value);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd
 }
-/// A bounded SSH command. Files keep a child from filling an undrained pipe.
+
+/// Run the listing, or a termination, over a connection of its own.
 pub fn run(config: &TunnelConfig, terminate: Option<(u32, u64)>) -> Result<Vec<SessionRecord>> {
-    let mut output = tempfile::tempfile()?;
-    let mut errors = tempfile::tempfile()?;
-    let mut child = command(config, terminate)
-        .stdin(Stdio::null())
-        .stdout(output.try_clone()?)
-        .stderr(errors.try_clone()?)
-        .spawn()
-        .context("starting SSH session management")?;
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+    let tunnel = Tunnel::open(config, TIMEOUT).context("connecting for session management")?;
+    let output = tunnel.session().exec(&remote_command(terminate), TIMEOUT);
+    tunnel.session().close();
+    let output = output?;
+    if output.status != Some(0) {
+        let text = &output.stderr[..output.stderr.len().min(ERROR_LIMIT)];
+        // Lossy on purpose: the words are the server's, in whatever encoding
+        // its host speaks -- a localised message, or the cut above landing
+        // inside a multibyte character -- and a strict read would replace
+        // what it said with an error about UTF-8.
+        let text = String::from_utf8_lossy(text);
+        match output.status {
+            Some(127) => bail!(
+                "session management failed: lynxrdp-session is not installed on the server \
+                 ({})",
+                text.trim()
+            ),
+            _ => bail!("session management failed: {}", text.trim()),
         }
-        if start.elapsed() > Duration::from_secs(120)
-            || output.metadata()?.len() > 1024 * 1024
-            || errors.metadata()?.len() > 1024 * 1024
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("session management timed out or returned too much output");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    if !status.success() {
-        errors.seek(SeekFrom::Start(0))?;
-        let mut text = Vec::new();
-        errors.take(8192).read_to_end(&mut text)?;
-        // Lossy on purpose, as launch.rs is for the same data: the words are
-        // ssh's, in whatever encoding its host speaks -- a banner in a legacy
-        // code page, a localised message in the OEM code page on Windows, or
-        // the cut above landing inside a multibyte character -- and a strict
-        // read replaced what ssh said with an error about UTF-8.
-        let text = String::from_utf8_lossy(&text);
-        bail!("session management failed: {}", text.trim());
     }
     if terminate.is_some() {
         return Ok(Vec::new());
     }
-    output.seek(SeekFrom::Start(0))?;
-    let mut text = Vec::new();
-    output.take(1024 * 1024).read_to_end(&mut text)?;
-    serde_json::from_str(&String::from_utf8_lossy(&text))
+    let text = &output.stdout[..output.stdout.len().min(OUTPUT_LIMIT)];
+    serde_json::from_str(&String::from_utf8_lossy(text))
         .context("reading the session list (the server may need updating)")
 }
+
 /// A remote session list belonging to one saved SSH connection.
 pub struct Window {
     profile: crate::profiles::Profile,
@@ -123,7 +91,7 @@ impl Window {
             ssh_port: self.profile.ssh_port,
             identity: self.profile.identity.clone(),
             options: self.profile.ssh_options.clone(),
-            env: crate::askpass::ssh_env(),
+            prompter: crate::prompt::prompter(),
             ..Default::default()
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -190,46 +158,13 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn management_does_not_open_a_desktop_forward() {
-        let cfg = TunnelConfig {
-            destination: "user@host".into(),
-            ..Default::default()
-        };
-        let cmd = command(&cfg, Some((123, 456)));
-        let args: Vec<_> = cmd
-            .get_args()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        assert!(!args.iter().any(|s| s == "-L" || s == "-N"));
+    fn the_commands_are_fixed_words_and_numbers() {
+        assert_eq!(remote_command(None), "lynxrdp-session --list-sessions");
         assert_eq!(
-            args.last().unwrap(),
+            remote_command(Some((123, 456))),
             "lynxrdp-session --terminate 123 --started 456"
         );
-    }
-
-    /// What ssh said is the whole of what the user has to go on, and one
-    /// byte outside UTF-8 -- a banner in a legacy encoding, a localised
-    /// message -- used to replace all of it with an error about UTF-8.
-    #[cfg(unix)]
-    #[test]
-    fn a_stray_byte_in_sshs_output_does_not_hide_what_it_said() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("ssh");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nprintf 'Permission denied (\\377publickey)\\n' >&2\nexit 255\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cfg = TunnelConfig {
-            destination: "user@host".into(),
-            ssh_program: script.display().to_string(),
-            ..Default::default()
-        };
-        let err = run(&cfg, None).unwrap_err().to_string();
-        assert!(err.contains("Permission denied"), "{err}");
-        assert!(err.contains("publickey"), "{err}");
     }
 }
