@@ -1,0 +1,75 @@
+# The iOS app's Xcode project, as a spec: `xcodegen` in this directory
+# writes LynxRDP.xcodeproj from it. The generated project is not checked in,
+# so this file is the one to edit. See apple/ios/README.md.
+name: LynxRDP
+options:
+  bundleIdPrefix: io.github.guitar24t
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.5"
+    CURRENT_PROJECT_VERSION: "1"
+    # The Rust build phase writes outside the files it declares, which a
+    # sandboxed script may not.
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  LynxRDP:
+    type: application
+    platform: iOS
+    sources:
+      - path: LynxRDP
+      - path: Generated/LynxRDPCore.swift
+    dependencies:
+      - framework: Generated/LynxRDPCore.xcframework
+        embed: false
+    preBuildScripts:
+      - name: Build the Rust core
+        script: '"${SRCROOT}/build-rust.sh"'
+        basedOnDependencyAnalysis: false
+    info:
+      path: LynxRDP/Info.plist
+      properties:
+        CFBundleDisplayName: LynxRDP
+        UILaunchScreen: {}
+        # An iPad trackpad or mouse arrives as pointer events, not touches.
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Asked the first time a connection goes to an address on the local
+        # network, which is where most desktops this connects to are.
+        NSLocalNetworkUsageDescription: LynxRDP connects to computers on your network over SSH.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.guitar24t.lynxrdp
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+  LynxRDPTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LynxRDPTests
+    dependencies:
+      - target: LynxRDP
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  LynxRDP:
+    build:
+      targets:
+        LynxRDP: all
+        LynxRDPTests: [test]
+    test:
+      targets:
+        - LynxRDPTests

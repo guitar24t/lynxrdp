@@ -100,6 +100,20 @@ client's side are now this project's to get right. They are:
   through the shell, exactly as OpenSSH does, and so is as trusted as the
   file or profile it came from.
 
+### On iPhone and iPad
+
+The app has no `~/.ssh`. Its private keys are generated in the app or
+imported, and kept only in the Keychain as items readable while the device
+is unlocked and only on this device -- never synced to iCloud, never
+restored to another device from a backup -- and, if the user asks, locked to
+the current Face ID or Touch ID enrolment. The app's own files (its
+connections, its keys' public halves and fingerprints, and its
+`known_hosts`) hold no secret. An imported key's passphrase is used once to
+decrypt it and is not kept: the Keychain is its protection from then on. A
+connection with no key asks for the password at each connection, as the
+desktop does. There is no agent and no `ProxyCommand` (an iOS app cannot
+start a program); `ProxyJump` works.
+
 ## Local users on the client
 
 The client opens local endpoints of its own while it is running, and the
