@@ -36,3 +36,5 @@ x11rb = { version = "0.13", features = ["shm", "damage", "xfixes", "xtest", "ran
 
 [dev-dependencies]
 lynxrdp-client = { path = "../client" }
+# tunnel_e2e drives the mobile apps' core through a real sshd as well.
+lynxrdp-mobile = { path = "../mobile" }

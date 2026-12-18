@@ -236,8 +236,11 @@ confirmed termination in its Running Desktops window.
 
 ## Client
 
-`crates/client/src/connection.rs` is a UI-free protocol client used by the
-GUI and by the tests. `app.rs` is a winit `ApplicationHandler` on top of it.
+`crates/core/src/connection.rs` is a UI-free protocol client used by the
+GUI, the mobile apps and the tests; it lives in `crates/core`, with
+`tunnel.rs` and `outbound.rs`, so that nothing it needs drags in a window
+system, and the desktop client re-exports it as `lynxrdp_client::connection`.
+`app.rs` is a winit `ApplicationHandler` on top of it.
 
 ### SSH
 
@@ -340,6 +343,32 @@ that question: it stays `0.1.0` across every release candidate, so a build
 from `v0.1.0-rc.5` would read itself as `0.1.0` and conclude that
 `v0.1.0-rc.6` was a downgrade. A build without the tag is not a release build
 and will not replace itself.
+
+## Mobile apps
+
+The iOS app (and the Android one to come) is a view over `crates/mobile`, a
+Rust core exported with UniFFI: the same protocol client and SSH client the
+desktop uses, wrapped in a `RemoteDesktop` object, with the app supplying
+two traits -- `Questions`, which puts SSH's prompts to the user, and
+`SessionEvents`, which hears frames, size changes, the cursor, the clipboard
+and the end of the session.
+
+* **Threads.** `RemoteDesktop::connect` blocks, prompts included, and is
+  called off the app's main thread. Afterwards one thread of the core's own
+  delivers every event, never while holding the session's lock, so a handler
+  may call straight back in. Input may come from any thread.
+* **Pixels** stay in Rust. A `frame` event names the changed rectangle, and
+  the app copies just that out with `pixels`, as BGRX bytes -- the
+  framebuffer's `0x00RRGGBB` words in little-endian order, which is exactly
+  Metal's `bgra8Unorm`, so the copy is all the work the app does on them.
+* **Keys.** A typed character goes as its keysym, whatever layout produced
+  it; a key with no character goes by its USB HID usage through the core's
+  table, shared with Android.
+* **SSH.** No `~/.ssh`, no agent, no `~/.ssh/config`: the app keeps its own
+  known_hosts file in its container, and its private key in the platform
+  keystore, handed to the core in memory for each connection. The app asks
+  only for what it can show -- the local cursor, the text clipboard and
+  resizing -- so the server never offers it files, images or drops.
 
 ## Monitoring reports
 

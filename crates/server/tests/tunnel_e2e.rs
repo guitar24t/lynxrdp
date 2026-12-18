@@ -250,3 +250,124 @@ fn connects_through_a_real_ssh_tunnel() {
     drop(tunnel);
     // The session (already exited) and the sshd go with their guards.
 }
+
+/// What the mobile core tells its app, recorded.
+#[derive(Default)]
+struct Recorded {
+    sizes: std::sync::Mutex<Vec<(u32, u32)>>,
+    frames: std::sync::atomic::AtomicUsize,
+    ended: std::sync::Mutex<Option<String>>,
+}
+
+impl lynxrdp_mobile::SessionEvents for Recorded {
+    fn frame(&self, _x: u32, _y: u32, _w: u32, _h: u32) {
+        self.frames
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn resized(&self, width: u32, height: u32) {
+        self.sizes.lock().unwrap().push((width, height));
+    }
+    fn cursor(&self, _cursor: lynxrdp_mobile::Cursor) {}
+    fn clipboard(&self, _text: String) {}
+    fn round_trip(&self, _millis: u32) {}
+    fn stalled(&self, _seconds: u32) {}
+    fn notice(&self, _text: String) {}
+    fn ended(&self, reason: String) {
+        *self.ended.lock().unwrap() = Some(reason);
+    }
+}
+
+/// Answers nothing: the key and accept-new are all this connection needs.
+struct NoQuestions;
+
+impl lynxrdp_mobile::Questions for NoQuestions {
+    fn secret(&self, _prompt: String, _echo: bool) -> Option<String> {
+        None
+    }
+    fn confirm_host_key(&self, _question: lynxrdp_mobile::HostKey) -> bool {
+        false
+    }
+    fn show(&self, _text: String) {}
+}
+
+/// The mobile apps' core, exactly as the iOS app drives it -- a key held in
+/// memory, a known_hosts of its own, no ~/.ssh and no agent -- through a real
+/// sshd to a real session.
+#[test]
+fn the_mobile_core_reaches_a_real_session() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+
+    if skip_unless(have("Xvfb"), "Xvfb not installed") {
+        return;
+    }
+    let Some(sshd) = Sshd::start() else {
+        if skip_unless(false, "could not start a private sshd") {
+            return;
+        }
+        unreachable!("skip_unless(false) either panics or returns true");
+    };
+    let (_session, session_port) = start_session();
+    let app = tempfile::tempdir().unwrap();
+    let settings = lynxrdp_mobile::ConnectionSettings {
+        host: "127.0.0.1".into(),
+        user: current_user(),
+        ssh_port: Some(sshd.port),
+        remote_port: Some(session_port),
+        ssh_options: vec!["StrictHostKeyChecking=accept-new".into()],
+        width: None,
+        height: None,
+        known_hosts_path: app.path().join("known_hosts").display().to_string(),
+    };
+    let identity = lynxrdp_mobile::Identity {
+        private_key: std::fs::read_to_string(&sshd.key).unwrap(),
+        passphrase: None,
+    };
+    let events = Arc::new(Recorded::default());
+    let desktop = lynxrdp_mobile::RemoteDesktop::connect(
+        settings,
+        Some(identity),
+        Arc::new(NoQuestions),
+        events.clone(),
+    )
+    .expect("the mobile core connects");
+
+    assert_eq!(events.sizes.lock().unwrap().first(), Some(&(400, 300)));
+    assert!(
+        events.frames.load(Ordering::SeqCst) >= 1,
+        "the first frame is announced"
+    );
+    let size = desktop.size();
+    assert_eq!((size.width, size.height), (400, 300));
+    assert_eq!(desktop.pixels(0, 0, 400, 300).len(), 400 * 300 * 4);
+    assert_eq!(
+        desktop.pixels(390, 290, 50, 50).len(),
+        10 * 10 * 4,
+        "clipped to the screen"
+    );
+    assert!(desktop.pixels(400, 0, 1, 1).is_empty());
+    let known = std::fs::read_to_string(app.path().join("known_hosts")).unwrap();
+    assert_eq!(
+        known.lines().count(),
+        1,
+        "the host was recorded in the app's file"
+    );
+
+    // Input reaches the session: ask for a new size and watch it arrive.
+    desktop.request_resize(640, 480);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !events.sizes.lock().unwrap().contains(&(640, 480)) {
+        assert!(Instant::now() < deadline, "the resize never came back");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    desktop.pointer_move(10, 10);
+    desktop.key(0x61, true);
+    desktop.key(0x61, false);
+
+    desktop.disconnect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while events.ended.lock().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "no `ended` after disconnect");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
