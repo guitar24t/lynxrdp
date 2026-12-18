@@ -659,6 +659,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | `crates/filecopy` | Clipboard file offers whose contents are fetched only when something reads them: FUSE on Linux, `IDataObject` on Windows, a loopback WebDAV mount on macOS. Used by both sides. |
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |
 | `crates/client` | `lynxrdp` GUI client and the headless client library. |
+| `apple/ios` | The iPhone and iPad app (SwiftUI) over `crates/mobile`; see its README for building. |
 | `packaging/` | nfpm configs, systemd unit, PAM files, `startwm.sh`, the logrotate snippet, the NSIS installer, the macOS bundle and disk image scripts. |
 | `assets/` | The application icon: one SVG and the PNG, `.ico` and `.icns` forms generated from it. |
 | `tools/lynxrdp-monitor` | PySide6 viewer for the optional heartbeat reports. |

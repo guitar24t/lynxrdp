@@ -182,12 +182,13 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # The mobile apps' Rust core, built for the iPhone and the iOS Simulator,
-  # and the Swift bindings generated from it: what the iOS app links, checked
-  # on every run so a change that breaks it fails the pull request that made
-  # it.
-  mobile-ios:
-    name: Mobile core (iOS)
+  # The iOS app: its Rust core built for the iPhone and the iOS Simulator
+  # and packaged with its Swift bindings (apple/ios/build-rust.sh), the
+  # Xcode project generated from project.yml, and the app built and its unit
+  # tests run on a simulator. Checked on every run, so a change to the Rust
+  # that breaks the app fails the pull request that made it.
+  ios:
+    name: iOS app
     needs: [lint]
     runs-on: macos-latest
     steps:
@@ -198,18 +199,31 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ios
-      - name: Build for the device and the simulator
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the Rust core and the Swift bindings
+        env:
+          LYNXRDP_RUST_PROFILE: debug
+        run: apple/ios/build-rust.sh
+      - name: Build and test the app on a simulator
+        working-directory: apple/ios
+        env:
+          LYNXRDP_RUST_PROFILE: debug
         run: |
-          cargo build --release -p lynxrdp-mobile --target aarch64-apple-ios
-          cargo build --release -p lynxrdp-mobile --target aarch64-apple-ios-sim
-      - name: Generate the Swift bindings
-        run: |
-          cargo run -q -p lynxrdp-mobile --features bindgen --bin uniffi-bindgen-swift -- \
-            target/aarch64-apple-ios/release/liblynxrdp_mobile.a target/swift \
-            --swift-sources --headers --modulemap --module-name LynxRDPCoreFFI \
-            --modulemap-filename module.modulemap
-          test -s target/swift/lynxrdp_mobile.swift
-          grep -q 'class RemoteDesktop' target/swift/lynxrdp_mobile.swift
+          xcodegen generate
+          # Whichever iPhone this runner's Xcode has: the names change with
+          # every Xcode release.
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if "iOS" in runtime:
+                  for d in devices:
+                      if d["name"].startswith("iPhone"):
+                          print(d["udid"]); sys.exit()
+          sys.exit("no iPhone simulator")')
+          xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+            -destination "id=$device" -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO
 
   monitor:
     name: Monitor viewer (Python)
