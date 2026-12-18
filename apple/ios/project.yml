@@ -19,6 +19,11 @@ targets:
   LynxRDP:
     type: application
     platform: iOS
+    # The development team, from a Local.xcconfig git does not see; see
+    # Signing.xcconfig.
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
     sources:
       - path: LynxRDP
       - path: Generated/LynxRDPCore.swift

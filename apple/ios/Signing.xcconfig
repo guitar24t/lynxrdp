@@ -1,0 +1,11 @@
+// Signing for the LynxRDP app.
+//
+// The development team is personal to whoever builds, and this repository is
+// public, so it is not written here: put it in Local.xcconfig beside this
+// file, which git ignores --
+//
+//     DEVELOPMENT_TEAM = <your 10-character team id>
+//
+// Without one the app still builds for the simulator, and CI builds it with
+// signing off.
+#include? "Local.xcconfig"

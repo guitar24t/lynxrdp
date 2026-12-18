@@ -16,3 +16,4 @@ __pycache__/
 /apple/ios/Generated/
 /apple/ios/build/
 /apple/ios/LynxRDP/Info.plist
+/apple/ios/Local.xcconfig
