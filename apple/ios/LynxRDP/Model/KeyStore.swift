@@ -39,14 +39,21 @@ final class KeyStore {
         return try keep(read, name: name, requireBiometry: requireBiometry)
     }
 
+    /// Every key, private halves included.
+    func deleteAll() {
+        Keychain.deleteAll()
+        keys = []
+        persist()
+    }
+
     func delete(_ id: StoredKey.ID) {
         Keychain.delete(id: id)
         keys.removeAll { $0.id == id }
         persist()
     }
 
-    /// The private key, for one connection. Blocks while Face ID asks, if the
-    /// key needs it, so it is called off the main thread.
+    /// The private key, for one connection. Blocks while Touch ID or Face ID
+    /// asks, if the key needs it, so it is called off the main thread.
     func privateKey(_ id: StoredKey.ID) throws -> String {
         let name = keys.first { $0.id == id }?.name ?? "your key"
         let data = try Keychain.load(id: id, reason: "Use \(name) to connect")

@@ -12,7 +12,7 @@ enum AppFiles {
     /// tests start from an empty app without touching what the app keeps.
     static var directory: URL {
         let url: URL
-        if let scratch = ProcessInfo.processInfo.environment["LYNXRDP_DATA_DIR"], !scratch.isEmpty {
+        if let scratch {
             url = FileManager.default.temporaryDirectory.appendingPathComponent(scratch, isDirectory: true)
         } else {
             url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -20,6 +20,32 @@ enum AppFiles {
         }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    /// The UI tests' directory name, when they run the app.
+    private static var scratch: String? {
+        ProcessInfo.processInfo.environment["LYNXRDP_DATA_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Running under the UI tests, which must neither see nor change what
+    /// the app keeps in the Keychain -- its keys, or a PIN that would lock
+    /// the test out.
+    static var isScratch: Bool { scratch != nil }
+
+    /// iOS deletes an app's files with the app but keeps its Keychain items,
+    /// so a reinstalled app would inherit the last install's PIN (and lock
+    /// its new owner out) and its private keys (unreachable, their names
+    /// having gone with keys.json). The first launch of an install forgets
+    /// them. An app updated from a version that did not mark its first
+    /// launch has its files, and is left alone.
+    static func forgetPreviousInstall(defaults: UserDefaults = .standard) {
+        let mark = "installed"
+        guard !isScratch, !defaults.bool(forKey: mark) else { return }
+        defaults.set(true, forKey: mark)
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: keys.path), !fm.fileExists(atPath: connections.path) else { return }
+        Keychain.deleteAll()
+        KeychainPINStore().save(nil)
     }
 
     /// Saved connections.

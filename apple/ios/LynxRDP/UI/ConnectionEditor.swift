@@ -14,6 +14,7 @@ struct ConnectionEditor: View {
     @State private var options: String
     @State private var error: String?
     @State private var showingKeys = false
+    @State private var adding: AddingKey?
 
     init(connection: Connection) {
         _connection = State(initialValue: connection)
@@ -51,9 +52,13 @@ struct ConnectionEditor: View {
                             Text(key.name).tag(UUID?.some(key.id))
                         }
                     }
-                    Button("Manage keys…") { showingKeys = true }
+                    Button("Import a Key…", systemImage: "square.and.arrow.down") { adding = .importing }
+                    Button("Make a New Key…", systemImage: "wand.and.stars") { adding = .generating }
+                    if !keys.keys.isEmpty {
+                        Button("Manage Keys…", systemImage: "key") { showingKeys = true }
+                    }
                 } footer: {
-                    Text("Put the key's public half in ~/.ssh/authorized_keys on the computer. Without a key, LynxRDP asks for the password each time and never stores it.")
+                    Text("Import the key you already use for this computer, or make one and put its public half in ~/.ssh/authorized_keys there. Without a key, LynxRDP asks for the password each time and never stores it.")
                 }
                 Section("Advanced") {
                     HStack {
@@ -85,6 +90,8 @@ struct ConnectionEditor: View {
                 }
             }
             .sheet(isPresented: $showingKeys) { KeysView() }
+            // A key added here is the one this connection uses.
+            .addKeySheet($adding) { key in connection.keyID = key.id }
         }
     }
 

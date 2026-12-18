@@ -221,9 +221,11 @@ jobs:
                       if d["name"].startswith("iPhone"):
                           print(d["udid"]); sys.exit()
           sys.exit("no iPhone simulator")')
+          # Signed ad hoc: no certificate or team, but the app gets the
+          # Keychain, without which importing a key cannot be tested.
           xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
             -destination "id=$device" -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 
   monitor:
     name: Monitor viewer (Python)
