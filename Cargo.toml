@@ -6,6 +6,7 @@ resolver = "3"
 members = [
     "crates/proto",
     "crates/filecopy",
+    "crates/ssh",
     "crates/server",
     "crates/client",
 ]
