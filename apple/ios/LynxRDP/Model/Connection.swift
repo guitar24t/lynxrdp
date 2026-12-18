@@ -62,6 +62,11 @@ final class ConnectionStore {
         persist()
     }
 
+    func deleteAll() {
+        connections = []
+        persist()
+    }
+
     /// Forget a deleted key wherever a connection used it.
     func forgetKey(_ keyID: UUID) {
         for i in connections.indices where connections[i].keyID == keyID {

@@ -25,10 +25,31 @@ the project. The app target runs `build-rust.sh` as a build phase, building
 the Rust to match the configuration (debug for Run, release for Archive),
 so after the first run Xcode keeps it up to date by itself.
 
-Tests: `xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP
--destination 'platform=iOS Simulator,name=<an iPhone>'`, which CI's "iOS app"
-job also runs. The Rust core is tested end to end on Linux by `tunnel_e2e`,
-through a real sshd to a real session.
+Tests, as CI's "iOS app" job runs them:
+
+```sh
+xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+  -destination 'platform=iOS Simulator,name=<an iPhone>' \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+```
+
+The signing settings sign the app ad hoc, which needs no certificate: built
+with no signature at all (`CODE_SIGNING_ALLOWED=NO`), the app has no Keychain
+in the simulator, and the key-import UI test fails at "A required
+entitlement is not present". The UI tests in `AppLockAndKeysTests` need no
+server: they set a PIN and unlock, and import a key generated for the run.
+`./test-biometry.sh` tests Touch ID or Face ID for real in the simulator:
+it enrols the simulator's biometrics, runs `BiometricUnlockTests` (which
+turns biometric unlock on, leaves, comes back locked, and is let in by a
+match with no PIN typed), answers each prompt with a match only when the
+test asks, and puts the enrolment back. CI skips that test, as it cannot
+enrol anything.
+The Rust core is tested end to end on Linux by `tunnel_e2e`, through a real
+sshd to a real session.
+
+When the core's exported interface changes, the first build after can fail
+with `cannot find 'uniffi_...' in scope`: Xcode read the framework's headers
+before the build phase rewrote them. Building again picks them up.
 
 ### Testing against a real server
 
@@ -59,9 +80,20 @@ app uses standard encryption (SSH).
   ports, SSH options, desktop size, and which key -- never a password.
 * **Keys** are generated in the app (Ed25519) or imported, and the private
   half is kept only in the Keychain: this device only, never synced to
-  iCloud, optionally behind Face ID. Share the public half (Keys > a key >
-  Share) into the server's `~/.ssh/authorized_keys`. A connection with no
-  key asks for the password each time.
+  iCloud, optionally behind Touch ID or Face ID. To import the key you
+  already use, paste it (on a Mac, `pbcopy < ~/.ssh/id_ed25519` reaches the
+  device's clipboard by Handoff), choose the file, or drop it in on iPad --
+  from Keys, or from a connection's editor, which then uses it. The key is
+  read at once: its type and fingerprint are shown, it is named after its
+  comment, a passphrase is asked only if it has one, and pasting the `.pub`
+  half by mistake says so. Or make a key and share the public half (Keys >
+  a key > Share) into the server's `~/.ssh/authorized_keys`. A connection
+  with no key asks for the password each time.
+* **App lock** (Settings, off until turned on): a PIN of 4 to 8 digits, and
+  Touch ID or Face ID to unlock if you want, asked when the app opens and
+  when you come back to it -- at once, or after 1, 5 or 15 minutes away.
+  The lock covers sessions too and hides the app in the app switcher. See
+  SECURITY.md, "On iPhone and iPad".
 * **Host keys** are checked against the app's own `known_hosts`, with the
   same rules as the desktop: a new computer shows its fingerprint and is
   trusted only if you say so, and a changed key is refused.

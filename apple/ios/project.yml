@@ -53,6 +53,9 @@ targets:
         # Asked the first time a connection goes to an address on the local
         # network, which is where most desktops this connects to are.
         NSLocalNetworkUsageDescription: LynxRDP connects to computers on your network over SSH.
+        # Asked the first time Face ID unlocks the app or a key that needs
+        # it; without this, using Face ID at all ends the app.
+        NSFaceIDUsageDescription: LynxRDP uses Face ID to unlock the app, and to use the SSH keys you choose to protect with it.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.guitar24t.lynxrdp

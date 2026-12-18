@@ -6,6 +6,7 @@ struct ConnectionListView: View {
     @Environment(KeyStore.self) private var keys
     @State private var editing: Connection?
     @State private var showingKeys = false
+    @State private var showingSettings = false
     @State private var session: SessionModel?
 
     var body: some View {
@@ -47,7 +48,9 @@ struct ConnectionListView: View {
             }
             .navigationTitle("LynxRDP")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                        .accessibilityIdentifier("settings")
                     Button("Keys", systemImage: "key") { showingKeys = true }
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -59,6 +62,9 @@ struct ConnectionListView: View {
             }
             .sheet(isPresented: $showingKeys) {
                 KeysView()
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsView()
             }
             .fullScreenCover(item: $session) { model in
                 SessionScreen(model: model) { session = nil }

@@ -579,6 +579,31 @@ pub fn generate_key(comment: String) -> Result<GeneratedKey> {
     })
 }
 
+/// What can be told about a private key before it is imported.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct KeyFacts {
+    /// It needs its passphrase to be imported.
+    pub encrypted: bool,
+    pub algorithm: Option<String>,
+    /// Often `user@host`: a good default name for it.
+    pub comment: Option<String>,
+    pub fingerprint: Option<String>,
+}
+
+/// Look at key text before importing it: whether it is a private key at
+/// all (a pasted `.pub` is named as such), whether it needs a passphrase,
+/// and what it is.
+#[uniffi::export]
+pub fn inspect_key(private_key: String) -> Result<KeyFacts> {
+    let f = lynxrdp_ssh::keys::inspect(&private_key)?;
+    Ok(KeyFacts {
+        encrypted: f.encrypted,
+        algorithm: f.algorithm,
+        comment: f.comment,
+        fingerprint: f.fingerprint,
+    })
+}
+
 /// Read an imported private key, decrypting it with `passphrase` if it needs
 /// one, and describe it. The app stores what this returns, unencrypted, in
 /// the Keychain: the passphrase is not kept.
@@ -651,6 +676,22 @@ mod tests {
         bad.ssh_options.clear();
         bad.user = " ".into();
         assert!(target(&bad, None).is_err());
+    }
+
+    #[test]
+    fn a_key_is_inspected_before_import() {
+        let made = generate_key("phone".into()).unwrap();
+        let facts = inspect_key(made.private_key.clone()).unwrap();
+        assert!(!facts.encrypted);
+        assert_eq!(facts.comment.as_deref(), Some("phone"));
+        assert_eq!(
+            facts.fingerprint.as_deref(),
+            Some(made.fingerprint.as_str())
+        );
+        assert!(matches!(
+            inspect_key(made.public_key),
+            Err(MobileError::Failed { message }) if message.contains("public key")
+        ));
     }
 
     #[test]

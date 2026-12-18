@@ -112,7 +112,33 @@ connections, its keys' public halves and fingerprints, and its
 decrypt it and is not kept: the Keychain is its protection from then on. A
 connection with no key asks for the password at each connection, as the
 desktop does. There is no agent and no `ProxyCommand` (an iOS app cannot
-start a program); `ProxyJump` works.
+start a program); `ProxyJump` works. A key pasted in to import it is taken
+off the clipboard once imported, unless something else has been copied
+since.
+
+The app can also be locked with a PIN, with Touch ID or Face ID to unlock
+it if the user wants. It is off until turned on in Settings, and it is
+there for someone holding the phone while it is unlocked: what protects the
+keys from anyone who gets at the device's data is the Keychain, and
+biometrics on a key that asks for them, not the PIN.
+
+* The PIN is not stored. A salted PBKDF2-SHA256 hash of it (600,000 rounds)
+  is kept in the Keychain, on this device only, with the count of wrong
+  guesses, so quitting the app does not reset the count. After five wrong
+  guesses each further one must wait, from 30 seconds doubling to 15
+  minutes; the waits go by the device's clock.
+* Touch ID or Face ID unlock is tied to the fingers or faces enrolled when it
+  was turned on. If one is added it stops, until the PIN is given and it is
+  turned on again. The PIN always works; the device passcode does not.
+* The lock is drawn in a window above everything else in the app, a
+  session's desktop included, and also covers the app while it is out of
+  sight, so the app switcher's snapshot shows nothing. A session the lock
+  interrupts reconnects only once it is unlocked.
+* A forgotten PIN cannot be recovered. The lock screen offers to erase the
+  app's keys, connections and trusted hosts and start again, which gives
+  away nothing it protected. Deleting and reinstalling the app does the
+  same: iOS keeps an app's Keychain items when the app is deleted, so the
+  first launch of a new install deletes the last install's PIN and keys.
 
 ## Local users on the client
 

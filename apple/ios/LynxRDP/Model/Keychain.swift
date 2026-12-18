@@ -53,7 +53,7 @@ enum Keychain {
         guard status == errSecSuccess else { throw Failure.status(status) }
     }
 
-    /// The secret, asking for Face ID first if the item needs it. Blocks while
+    /// The secret, asking for Touch ID or Face ID first if the item needs it. Blocks while
     /// the system asks, so it is called off the main thread.
     static func load(id: UUID, reason: String) throws -> Data {
         var query = baseQuery(id)
@@ -72,6 +72,14 @@ enum Keychain {
 
     static func delete(id: UUID) {
         SecItemDelete(baseQuery(id) as CFDictionary)
+    }
+
+    /// Every private key the app has kept.
+    static func deleteAll() {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ] as CFDictionary)
     }
 
     private static func baseQuery(_ id: UUID) -> [String: Any] {

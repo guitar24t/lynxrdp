@@ -8,6 +8,7 @@ struct SessionScreen: View {
     let onClose: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(AppLock.self) private var lock
     @State private var desktopView: DesktopView?
     @State private var resumeOnActive = false
     @State private var controlsExpanded = true
@@ -39,7 +40,11 @@ struct SessionScreen: View {
             case .active:
                 if resumeOnActive {
                     resumeOnActive = false
-                    model.connect(size: requestedSize())
+                    // Not behind the lock: the desktop would be drawing,
+                    // and its prompts asking, under the PIN pad.
+                    lock.whenUnlocked { [model] in
+                        if case .ended = model.state { model.connect(size: requestedSize()) }
+                    }
                 }
             default:
                 break

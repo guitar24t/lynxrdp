@@ -88,7 +88,8 @@ sys.exit("no iPhone simulator")')}"
     TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
         xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
             -destination "id=$device" -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO -only-testing:LynxRDPUITests
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            -only-testing:LynxRDPUITests/ConnectToServerTests
     echo "screenshots: $shots"
     ;;
 info)
