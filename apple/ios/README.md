@@ -38,6 +38,12 @@ with no signature at all (`CODE_SIGNING_ALLOWED=NO`), the app has no Keychain
 in the simulator, and the key-import UI test fails at "A required
 entitlement is not present". The UI tests in `AppLockAndKeysTests` need no
 server: they set a PIN and unlock, and import a key generated for the run.
+`./test-biometry.sh` tests Touch ID or Face ID for real in the simulator:
+it enrols the simulator's biometrics, runs `BiometricUnlockTests` (which
+turns biometric unlock on, leaves, comes back locked, and is let in by a
+match with no PIN typed), answers each prompt with a match only when the
+test asks, and puts the enrolment back. CI skips that test, as it cannot
+enrol anything.
 The Rust core is tested end to end on Linux by `tunnel_e2e`, through a real
 sshd to a real session.
 
