@@ -30,15 +30,18 @@ struct ConnectionEditor: View {
                 Section {
                     TextField("Name (optional)", text: $connection.name)
                     TextField("Host", text: $connection.host)
+                        .accessibilityIdentifier("host")
                         .textContentType(.URL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("User", text: $connection.user)
+                        .accessibilityIdentifier("user")
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("SSH port", text: $sshPort, prompt: Text("22"))
+                        .accessibilityIdentifier("sshPort")
                         .keyboardType(.numberPad)
                 }
                 Section {

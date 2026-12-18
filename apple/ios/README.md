@@ -30,11 +30,25 @@ Tests: `xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP
 job also runs. The Rust core is tested end to end on Linux by `tunnel_e2e`,
 through a real sshd to a real session.
 
+### Testing against a real server
+
+`./test-server-vm.sh up` makes a Linux VM on this Mac (Lima, Ubuntu 24.04)
+with Xfce and the LynxRDP server installed by the project's own installer,
+and an ordinary `lynxtest` user to log in as; `./test-server-vm.sh test` then
+runs the UI test (`LynxRDPUITests`), which drives the app in the simulator
+through a whole session against it: add a connection, check and trust the
+host key, give the password, see the desktop, move the pointer, disconnect.
+It saves screenshots of each step under `build/ui-test-screenshots`.
+`./test-server-vm.sh info` prints what to type into the app to connect by
+hand, and `down` deletes the VM.
+
 ### Running on a device, and TestFlight
 
-Set your team in Xcode (Signing & Capabilities), or add `DEVELOPMENT_TEAM:
-<team id>` to the LynxRDP target's settings in `project.yml` so it survives
-regeneration. The bundle id is `io.github.guitar24t.lynxrdp`. For TestFlight,
+Put your team in `Local.xcconfig` beside `project.yml`
+(`DEVELOPMENT_TEAM = <team id>`); git ignores that file, since the
+repository is public, and `Signing.xcconfig` includes it. The first signed
+build asks macOS for access to your signing key: build once from Xcode and
+choose Always Allow. The bundle id is `io.github.guitar24t.lynxrdp`. For TestFlight,
 archive the Release configuration (Product > Archive) and upload it from
 the Organizer; App Store Connect will ask about export compliance, as the
 app uses standard encryption (SSH).

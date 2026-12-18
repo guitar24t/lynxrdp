@@ -90,9 +90,7 @@ private struct KeyDetail: View {
                 Text("Add this line to ~/.ssh/authorized_keys on each computer this key should open. It is safe to share; the private half never leaves this device's Keychain.")
             }
             Section("Fingerprint") {
-                Text(key.fingerprint)
-                    .font(.system(.footnote, design: .monospaced))
-                    .textSelection(.enabled)
+                FingerprintText(key.fingerprint)
             }
             if key.requiresBiometry {
                 Section {

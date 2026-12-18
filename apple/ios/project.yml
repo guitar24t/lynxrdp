@@ -69,12 +69,29 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  # Drives the app against a real server: see LynxRDPUITests/README.md.
+  # Skips itself unless told which server, so CI runs it as a no-op.
+  LynxRDPUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: LynxRDPUITests
+        excludes:
+          - README.md
+    dependencies:
+      - target: LynxRDP
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LynxRDP
 schemes:
   LynxRDP:
     build:
       targets:
         LynxRDP: all
         LynxRDPTests: [test]
+        LynxRDPUITests: [test]
     test:
       targets:
         - LynxRDPTests
+        - LynxRDPUITests

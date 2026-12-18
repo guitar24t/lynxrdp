@@ -6,9 +6,18 @@ import Foundation
 /// (`Keychain.swift`), and passwords are never stored at all.
 enum AppFiles {
     /// The directory, created on first use.
+    ///
+    /// `LYNXRDP_DATA_DIR` in the environment moves it into the app's
+    /// temporary directory under that name instead, which is how the UI
+    /// tests start from an empty app without touching what the app keeps.
     static var directory: URL {
-        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("LynxRDP", isDirectory: true)
+        let url: URL
+        if let scratch = ProcessInfo.processInfo.environment["LYNXRDP_DATA_DIR"], !scratch.isEmpty {
+            url = FileManager.default.temporaryDirectory.appendingPathComponent(scratch, isDirectory: true)
+        } else {
+            url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("LynxRDP", isDirectory: true)
+        }
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

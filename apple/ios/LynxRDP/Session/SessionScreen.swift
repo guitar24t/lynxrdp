@@ -215,9 +215,7 @@ struct PromptSheet: View {
                     Section {
                         LabeledContent("Host", value: key.port == 22 ? key.host : "\(key.host) port \(key.port)")
                         LabeledContent("Key type", value: key.algorithm)
-                        Text(key.fingerprint)
-                            .font(.system(.footnote, design: .monospaced))
-                            .textSelection(.enabled)
+                        FingerprintText(key.fingerprint)
                     } header: {
                         Text("New computer")
                     } footer: {
@@ -254,5 +252,28 @@ struct PromptSheet: View {
         if algorithm.contains("ed25519") { return "ed25519" }
         if algorithm.contains("ecdsa") { return "ecdsa" }
         return "rsa"
+    }
+}
+
+/// A key fingerprint, on one line however narrow the screen.
+///
+/// Wrapped, iOS hyphenates it -- `...KNEgLe-AUtd...` -- and a fingerprint is
+/// compared character by character against the one the server shows, so a
+/// hyphen that is not in it is the one thing it must never gain. One line,
+/// shrunk to fit, cannot be hyphenated.
+struct FingerprintText: View {
+    let fingerprint: String
+
+    init(_ fingerprint: String) {
+        self.fingerprint = fingerprint
+    }
+
+    var body: some View {
+        Text(verbatim: fingerprint)
+            .font(.system(.footnote, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .textSelection(.enabled)
+            .accessibilityIdentifier("fingerprint")
     }
 }
