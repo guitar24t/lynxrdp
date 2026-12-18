@@ -1,0 +1,23 @@
+[package]
+name = "lynxrdp-core"
+description = "LynxRDP's protocol client and connection, without any user interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+lynxrdp-proto = { workspace = true }
+lynxrdp-ssh = { path = "../ssh" }
+anyhow = { workspace = true }
+log = { workspace = true }
+crossbeam-channel = { workspace = true }
+
+# outbound.rs cancels a socket write Winsock has left blocked.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_IO"] }
+
+[dev-dependencies]
+tempfile = "3"

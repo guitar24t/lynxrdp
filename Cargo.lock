@@ -2295,6 +2295,7 @@ dependencies = [
  "flate2",
  "libc",
  "log",
+ "lynxrdp-core",
  "lynxrdp-filecopy",
  "lynxrdp-proto",
  "lynxrdp-ssh",
@@ -2317,6 +2318,19 @@ dependencies = [
  "winresource",
  "x11rb",
  "zip",
+]
+
+[[package]]
+name = "lynxrdp-core"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "log",
+ "lynxrdp-proto",
+ "lynxrdp-ssh",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

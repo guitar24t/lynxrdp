@@ -20,7 +20,10 @@ path = "src/lib.rs"
 
 [dependencies]
 lynxrdp-filecopy = { path = "../filecopy" }
-# The built-in SSH client every connection goes through.
+# The protocol client and the way to the server, shared with the mobile apps
+# (`connection` and `tunnel` are re-exported from it under their old paths).
+lynxrdp-core = { path = "../core" }
+# The built-in SSH client: prompt.rs implements its Prompter.
 lynxrdp-ssh = { path = "../ssh" }
 # Hidden input for a passphrase asked on the terminal (prompt.rs): termios on
 # Unix, the console API on Windows, neither of which is worth a hand-rolled
