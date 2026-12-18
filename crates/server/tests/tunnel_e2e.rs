@@ -364,7 +364,14 @@ fn the_mobile_core_reaches_a_real_session() {
     desktop.key(0x61, true);
     desktop.key(0x61, false);
 
-    desktop.disconnect();
+    // On a thread, and given a deadline: a disconnect that never returns
+    // used to hang this whole suite rather than fail it.
+    let closing = std::thread::spawn(move || desktop.disconnect());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !closing.is_finished() {
+        assert!(Instant::now() < deadline, "disconnect did not return");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     while events.ended.lock().unwrap().is_none() {
         assert!(Instant::now() < deadline, "no `ended` after disconnect");

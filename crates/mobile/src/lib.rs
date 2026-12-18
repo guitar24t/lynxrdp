@@ -45,6 +45,13 @@ const STALL_AFTER: Duration = Duration::from_secs(6);
 /// The longest the network side of connecting may take. Prompts do not count.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How much one pass of the event thread takes from the client before it
+/// lets go of its lock. Input from the app waits for that lock, so a busy
+/// desktop streaming frames must not hold it; what is left is taken on the
+/// next pass, at once.
+const DRAIN_EVENTS: usize = 256;
+const DRAIN_TIME: Duration = Duration::from_millis(15);
+
 /// What the mobile apps ask the server for: the local cursor, the text
 /// clipboard and resizing. Not files, clipboard images or drops, which they
 /// cannot yet take; asking for them would have the server offer them.
@@ -421,6 +428,7 @@ fn pump(
 ) {
     let mut last_ping = Instant::now();
     let mut stalled = false;
+    let mut more = false;
     let end = |reason: String| {
         if let Some(t) = lock(&session).take() {
             t.session().close();
@@ -432,16 +440,38 @@ fn pump(
             end("closed".into());
             return;
         }
-        let _ = wake.recv_timeout(Duration::from_millis(500));
+        if !more {
+            let _ = wake.recv_timeout(Duration::from_millis(500));
+        }
+        more = false;
         let mut batch = Vec::new();
         let mut failure = None;
         let quiet;
         {
             let mut c = lock(&client);
+            let started = Instant::now();
             loop {
                 match c.try_event() {
-                    Ok(Some(ev)) => batch.push(ev),
-                    Ok(None) if c.has_pending_events() => continue,
+                    // The last thing a session says: a closed client answers
+                    // every poll with it again, so taking "until there is
+                    // nothing left" would never end.
+                    Ok(Some(ev @ ClientEvent::Disconnected(_))) => {
+                        batch.push(ev);
+                        break;
+                    }
+                    Ok(Some(ev)) => {
+                        batch.push(ev);
+                        if batch.len() >= DRAIN_EVENTS || started.elapsed() >= DRAIN_TIME {
+                            more = true;
+                            break;
+                        }
+                    }
+                    Ok(None) if c.has_pending_events() => {
+                        if started.elapsed() >= DRAIN_TIME {
+                            more = true;
+                            break;
+                        }
+                    }
                     Ok(None) => break,
                     Err(e) => {
                         failure = Some(format!("{e:#}"));
