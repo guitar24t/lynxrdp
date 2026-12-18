@@ -1,0 +1,35 @@
+[package]
+name = "lynxrdp-mobile"
+description = "The shared core of the LynxRDP mobile apps, exported to Swift and Kotlin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+# A static library is what an iOS app links (inside an XCFramework); `lib`
+# is for this crate's own tests and for the binding generator to read.
+crate-type = ["staticlib", "lib"]
+
+# Generates the Swift bindings from the built library. Behind a feature so
+# that the library itself, built for iOS, does not carry the generator.
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[dependencies]
+lynxrdp-core = { path = "../core" }
+lynxrdp-ssh = { path = "../ssh" }
+lynxrdp-proto = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
+crossbeam-channel = { workspace = true }
+thiserror = "2"
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }

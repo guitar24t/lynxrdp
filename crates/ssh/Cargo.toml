@@ -42,6 +42,8 @@ sha1 = "0.11"
 zeroize = "1"
 # Channel data arrives as `Bytes`; the queue in stream.rs passes it on uncopied.
 bytes = "1"
+# The randomness keys.rs generates a key from; the version russh itself uses.
+rand = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
@@ -50,6 +52,3 @@ tempfile = "3"
 russh = { version = "0.66", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = { workspace = true }
-# Generates throwaway host and user keys for the in-process test server; the
-# version russh itself uses.
-rand = "0.10"

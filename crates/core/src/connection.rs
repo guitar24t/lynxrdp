@@ -23,7 +23,7 @@ use lynxrdp_proto::{
 /// Native file URLs outlive their viewer and can survive an app restart.
 /// Never offer our download/mount references back as local clipboard sources.
 /// Keep this lexical: stat/canonicalize can fail or block on an expired mount.
-pub(crate) fn received_clipboard_files(paths: &[PathBuf]) -> bool {
+pub fn received_clipboard_files(paths: &[PathBuf]) -> bool {
     let root = std::env::temp_dir();
     paths
         .iter()
@@ -95,7 +95,7 @@ fn clipboard_file_entries(paths: &[PathBuf]) -> Result<Vec<lynxrdp_proto::FileEn
 /// The local `PathBuf` is kept alongside for opening the file, so this string
 /// is only the key the session asks for it by, and is free to be spelled the
 /// way the protocol wants.
-pub(crate) fn wire_path(path: &Path) -> Option<String> {
+pub fn wire_path(path: &Path) -> Option<String> {
     let text = path.to_str()?.to_owned();
     if cfg!(windows) {
         Some(text.replace('\\', "/"))
@@ -108,7 +108,7 @@ pub(crate) fn wire_path(path: &Path) -> Option<String> {
 /// discovering an old Finder/Explorer copy on startup need not show a toast
 /// for the former, but connection failures must still be reported.
 #[derive(Debug)]
-pub(crate) struct InvalidClipboardSelection;
+pub struct InvalidClipboardSelection;
 
 impl std::fmt::Display for InvalidClipboardSelection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -160,6 +160,14 @@ pub struct ServerInfo {
     pub session_id: u64,
     /// User owning the session.
     pub username: String,
+}
+
+/// A transfer in progress, as the transfer details window lists it.
+#[derive(Clone, Debug)]
+pub struct Transfer {
+    pub id: u64,
+    pub name: String,
+    pub progress: Option<(u64, u64)>,
 }
 
 /// Events produced by [`Client::poll_event`].
@@ -941,13 +949,13 @@ impl Client {
     }
 
     /// Structured progress for graphical transfer controls.
-    pub fn transfer_details(&self) -> Vec<crate::transfer_panel::Transfer> {
+    pub fn transfer_details(&self) -> Vec<Transfer> {
         self.transfers
             .active_ids()
             .into_iter()
             .map(|id| {
                 let description = self.transfers.describe(id);
-                crate::transfer_panel::Transfer {
+                Transfer {
                     id,
                     name: description
                         .as_ref()

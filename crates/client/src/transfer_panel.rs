@@ -71,12 +71,7 @@ pub enum Action {
     CancelAll,
     Cancel(u64),
 }
-#[derive(Clone, Debug)]
-pub struct Transfer {
-    pub id: u64,
-    pub name: String,
-    pub progress: Option<(u64, u64)>,
-}
+pub use crate::connection::Transfer;
 impl Panel {
     /// Keep routine activity in the manually opened details, without a toast.
     pub fn record(&mut self, message: String) {

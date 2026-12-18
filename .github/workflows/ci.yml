@@ -140,7 +140,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Test protocol and client crates
-        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
+        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
       - name: Build release client
         run: cargo build --release -p lynxrdp-client --target ${{ matrix.target }}
       # The Linux legs stop here. They exist to run the tests and a release
@@ -181,6 +181,35 @@ jobs:
           name: lynxrdp-client-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
+
+  # The mobile apps' Rust core, built for the iPhone and the iOS Simulator,
+  # and the Swift bindings generated from it: what the iOS app links, checked
+  # on every run so a change that breaks it fails the pull request that made
+  # it.
+  mobile-ios:
+    name: Mobile core (iOS)
+    needs: [lint]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ios
+      - name: Build for the device and the simulator
+        run: |
+          cargo build --release -p lynxrdp-mobile --target aarch64-apple-ios
+          cargo build --release -p lynxrdp-mobile --target aarch64-apple-ios-sim
+      - name: Generate the Swift bindings
+        run: |
+          cargo run -q -p lynxrdp-mobile --features bindgen --bin uniffi-bindgen-swift -- \
+            target/aarch64-apple-ios/release/liblynxrdp_mobile.a target/swift \
+            --swift-sources --headers --modulemap --module-name LynxRDPCoreFFI \
+            --modulemap-filename module.modulemap
+          test -s target/swift/lynxrdp_mobile.swift
+          grep -q 'class RemoteDesktop' target/swift/lynxrdp_mobile.swift
 
   monitor:
     name: Monitor viewer (Python)

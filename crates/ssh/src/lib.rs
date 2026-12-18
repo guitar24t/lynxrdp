@@ -29,6 +29,7 @@
 
 mod auth;
 pub mod config;
+pub mod keys;
 pub mod known_hosts;
 pub mod options;
 mod prompt;

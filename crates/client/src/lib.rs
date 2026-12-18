@@ -50,7 +50,7 @@ pub mod app;
 /// SSH authentication prompts, shared by desktop and management connections.
 pub mod askpass;
 pub mod clipchange;
-pub mod connection;
+pub use lynxrdp_core::connection;
 pub mod console;
 pub mod fileclip;
 mod filedrop;
@@ -59,18 +59,17 @@ pub mod imageclip;
 pub mod keymap;
 pub mod launch;
 pub mod launcher;
-mod outbound;
 pub mod overlay;
 pub mod profiles;
 /// Who the built-in SSH client asks: a window, the manager, or the terminal.
 pub mod prompt;
 pub mod settings;
 pub mod theme;
-pub mod tunnel;
+pub use lynxrdp_core::tunnel;
 pub mod update;
 
 /// Name reported to the server.
-pub const CLIENT_NAME: &str = concat!("LynxRDP client/", env!("CARGO_PKG_VERSION"));
+pub use lynxrdp_core::CLIENT_NAME;
 
 /// Inspect and manage desktops over SSH.
 pub mod remote_sessions;

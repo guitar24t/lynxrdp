@@ -43,7 +43,7 @@ anything that builds every target of every crate stops at
 macOS leg runs, which covers everything that is not Linux-only:
 
 ```bash
-cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-client -p lynxrdp-filecopy
+cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy
 ```
 
 The server has to be built and tested on Linux.
@@ -238,7 +238,7 @@ seam lives.
 
 **The client is one binary with four entry points.** No arguments opens the egui
 connection manager (`launcher.rs`); a destination opens a session
-(`app.rs` + `connection.rs`); a `send`/`get`/`sessions`/`terminate` subcommand
+(`app.rs` over `lynxrdp_core::connection`); a `send`/`get`/`sessions`/`terminate` subcommand
 runs headless; and the built-in SSH client runs this same binary as its prompt
 window (`askpass.rs`), checked in `main.rs` before clap so a prompt is not
 mistaken for a destination. On
@@ -279,6 +279,21 @@ behind a feature bit. `message.rs` argues that case in full.
 is a full protocol client with no window, which is what `tests/e2e.rs` drives
 against a real session on Xvfb. New protocol features should be reachable from
 it, or they cannot be tested end to end.
+
+**The mobile apps share a Rust core.** `crates/mobile` wraps `lynxrdp_core`
+and `lynxrdp_ssh` for Swift with UniFFI. So nothing in `crates/core` or
+`crates/ssh` may depend on a window system, a GUI toolkit or a desktop-only
+crate: the iOS build is what breaks, and CI's "Mobile core (iOS)" job is what
+says so. To build it on a Mac, with rustup's iOS targets installed:
+
+```bash
+cargo build -p lynxrdp-mobile --target aarch64-apple-ios
+cargo run -p lynxrdp-mobile --features bindgen --bin uniffi-bindgen-swift -- \
+  target/aarch64-apple-ios/debug/liblynxrdp_mobile.a out --swift-sources --headers --modulemap
+```
+
+`tunnel_e2e`'s `the_mobile_core_reaches_a_real_session` drives it through a real
+sshd to a real session, the way the app does.
 
 ## Invariants
 

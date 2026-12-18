@@ -291,6 +291,13 @@ impl Tunnel {
         })
     }
 
+    /// An SSH connection made some other way -- with a target of the
+    /// caller's own, as the mobile apps make (no `~/.ssh`, the app's own
+    /// known_hosts and key) -- as a way to the server.
+    pub fn from_session(session: Session, remote: RemoteTarget) -> Self {
+        Self { session, remote }
+    }
+
     /// A new connection to the server over this SSH connection.
     pub fn connect(&self) -> Result<LocalStream> {
         self.session
