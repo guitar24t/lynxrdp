@@ -19,10 +19,11 @@ cycle.
 
 The CI workflow (`.github/workflows/ci.yml`) is the source of truth. The first
 two of these are steps of it verbatim; the third is a stand-in, not an
-equivalent — CI runs `--lib --bins`, `--doc` and four integration suites as
-separate steps: `e2e`, `daemon`, `tunnel_e2e`, and `report_fixture`, the Rust
+equivalent — CI runs `--lib --bins`, `--doc` and six integration suites as
+separate steps: `e2e`, `daemon`, `tunnel_e2e`, `report_fixture` (the Rust
 half of the monitoring payload pin, which needs nothing beyond cargo and was
-once left out, leaving that pin enforced on the Python side only. It also
+once left out, leaving that pin enforced on the Python side only), and the
+SSH client's `session` and `openssh`. It also
 runs desktop-selection and graphical input/resize checks outside cargo
 (`python3 tools/check-startwm.py` and
 `python3 tools/check-session-ui.py`), plus the ignored display-dependent client
@@ -42,7 +43,7 @@ anything that builds every target of every crate stops at
 macOS leg runs, which covers everything that is not Linux-only:
 
 ```bash
-cargo test -p lynxrdp-proto -p lynxrdp-client -p lynxrdp-filecopy
+cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-client -p lynxrdp-filecopy
 ```
 
 The server has to be built and tested on Linux.
@@ -314,9 +315,14 @@ not a style question.
   Keep new dependencies in that spirit. The updater's TLS is rustls with
   bundled roots for the same reason — there is no system library to find. The
   tree is not *pure* Rust, though, and never was: `zstd-sys` compiles vendored
-  libzstd into both binaries and `ring` brings C and assembly in under `ureq`,
-  so a build host needs a C compiler. Vendored C a crate builds for itself is
-  fine; a library the operator has to install is not.
+  libzstd into both binaries, `aws-lc-sys` compiles AWS-LC under the
+  updater's TLS (rustls's provider since `ureq` 3.4; `ring`'s is deprecated
+  there for lacking post-quantum key exchange), and `ring` brings C and
+  assembly in under the built-in SSH client (`crates/ssh`, which uses it
+  rather than AWS-LC because ring builds for iOS and Android with nothing but
+  the platform's own compiler). So a build host needs a C compiler. Vendored
+  C a crate builds for itself is fine; a library the operator has to install
+  is not.
 - **The updater matches release assets by suffix.** `update::asset_suffix`
   looks for `-linux-x86_64.tar.gz`, `-windows-x86_64.zip`,
   `-windows-x86_64-setup.exe` and so on, where the platform names come from

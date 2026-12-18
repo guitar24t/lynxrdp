@@ -72,6 +72,13 @@ jobs:
         env:
           LYNXRDP_REQUIRE_E2E: "1"
         run: cargo test -p lynxrdp-server --test tunnel_e2e -- --test-threads=1
+      # The built-in SSH client: `session` against russh's server in-process,
+      # which needs nothing, and `openssh` against a private sshd from the apt
+      # line above, which is why the guard is set.
+      - name: SSH client
+        env:
+          LYNXRDP_REQUIRE_E2E: "1"
+        run: cargo test -p lynxrdp-ssh --test session --test openssh
       # Needs no display, socket or root. It is the Rust half of the
       # monitoring payload pin (the Python half is test_report_fixture.py in
       # the monitor job), and an integration test only runs when named: with
@@ -133,7 +140,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Test protocol and client crates
-        run: cargo test -p lynxrdp-proto -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
+        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
       - name: Build release client
         run: cargo build --release -p lynxrdp-client --target ${{ matrix.target }}
       # The Linux legs stop here. They exist to run the tests and a release

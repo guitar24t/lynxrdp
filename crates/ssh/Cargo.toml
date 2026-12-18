@@ -1,0 +1,55 @@
+[package]
+name = "lynxrdp-ssh"
+description = "LynxRDP's built-in SSH client: host key checks, authentication and forwarding"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+log = { workspace = true }
+# The SSH implementation. `ring` rather than the default aws-lc-rs: ring is
+# already in the tree under ureq, and aws-lc-rs wants cmake and a C toolchain
+# set up for every target, iOS and Android included. The algorithm features
+# are what OpenSSH 8 through 10 negotiate: curve25519 (built in) and
+# mlkem768x25519 key exchange, the NIST curves and finite-field groups for
+# older servers, chacha20-poly1305 and AES-GCM (both from ring) plus AES-CTR,
+# Ed25519, ECDSA and RSA keys, and passphrase-protected key files.
+# `hash-sha1` is also what hashed known_hosts entries need.
+russh = { version = "0.66", default-features = false, features = [
+    "ring",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+# russh is async; the rest of the client is threads. A small private runtime
+# sits between them (runtime.rs). `process` is for ProxyCommand.
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "process"] }
+# Hashed known_hosts entries are HMAC-SHA1 of the host name. The same versions
+# russh already uses, so nothing is built twice.
+hmac = "0.13"
+sha1 = "0.11"
+# Passphrases and passwords are wiped when dropped.
+zeroize = "1"
+# Channel data arrives as `Bytes`; the queue in stream.rs passes it on uncopied.
+bytes = "1"
+
+[dev-dependencies]
+tempfile = "3"
+# The tests stand up russh's own server; it is the same russh, so this adds
+# nothing to the build but the server half's use.
+russh = { version = "0.66", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = { workspace = true }
+# Generates throwaway host and user keys for the in-process test server; the
+# version russh itself uses.
+rand = "0.10"

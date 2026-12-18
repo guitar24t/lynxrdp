@@ -553,7 +553,7 @@ runs on those runners:
 
 ```sh
 cargo build --release -p lynxrdp-client
-cargo test -p lynxrdp-proto -p lynxrdp-client -p lynxrdp-filecopy
+cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-client -p lynxrdp-filecopy
 ```
 
 Packages (needs [nfpm](https://nfpm.goreleaser.com/)):
@@ -629,6 +629,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | Path | What |
 | --- | --- |
 | `crates/proto` | Wire protocol, framing, tile codec, copy detection, keysyms. Shared by both sides. |
+| `crates/ssh` | The built-in SSH client the client connects through: host key checks against `known_hosts`, authentication, `~/.ssh/config`, forwarding. No UI; shared with the mobile apps. |
 | `crates/filecopy` | Clipboard file offers whose contents are fetched only when something reads them: FUSE on Linux, `IDataObject` on Windows, a loopback WebDAV mount on macOS. Used by both sides. |
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |
 | `crates/client` | `lynxrdp` GUI client and the headless client library. |
