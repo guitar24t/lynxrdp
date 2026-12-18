@@ -20,6 +20,12 @@ path = "src/lib.rs"
 
 [dependencies]
 lynxrdp-filecopy = { path = "../filecopy" }
+# The built-in SSH client every connection goes through.
+lynxrdp-ssh = { path = "../ssh" }
+# Hidden input for a passphrase asked on the terminal (prompt.rs): termios on
+# Unix, the console API on Windows, neither of which is worth a hand-rolled
+# copy.
+rpassword = "7"
 ctrlc = "3"
 lynxrdp-proto = { workspace = true }
 anyhow = { workspace = true }

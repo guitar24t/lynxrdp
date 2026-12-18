@@ -2909,12 +2909,13 @@ mod tests {
         let mut p = Profile::new("w");
         p.host = "h".into();
         let mut e = editor_with(p);
-        e.ssh_options = "-o ProxyJump=bastion\n-oStrictHostKeyChecking=no\nUser=alice\n".into();
+        e.ssh_options =
+            "-o ProxyJump=bastion\n-oStrictHostKeyChecking=accept-new\nUser=alice\n".into();
         assert_eq!(
             e.collect().unwrap().ssh_options,
             vec![
                 "ProxyJump=bastion",
-                "StrictHostKeyChecking=no",
+                "StrictHostKeyChecking=accept-new",
                 "User=alice"
             ]
         );
@@ -2961,7 +2962,7 @@ mod tests {
         let mut e = editor_with(p);
         e.ssh_port = "2222".into();
         e.size = "1024x768".into();
-        e.ssh_options = "A=1\n\n  B=2  \n".into();
+        e.ssh_options = "ConnectTimeout=5\n\n  ServerAliveInterval=30  \n".into();
         e.identity = " /k/id ".into();
         let out = e.collect().unwrap();
         // Surrounding whitespace would otherwise reach ssh.
@@ -2970,7 +2971,10 @@ mod tests {
         assert_eq!(out.user, "alice");
         assert_eq!(out.ssh_port, Some(2222));
         assert_eq!(out.size, Some((1024, 768)));
-        assert_eq!(out.ssh_options, vec!["A=1", "B=2"]);
+        assert_eq!(
+            out.ssh_options,
+            vec!["ConnectTimeout=5", "ServerAliveInterval=30"]
+        );
         assert_eq!(out.identity, Some(PathBuf::from("/k/id")));
     }
 
@@ -2994,8 +2998,8 @@ mod tests {
         let mut p = Profile::new("w");
         p.host = "h".into();
         let mut e = editor_with(p);
-        e.ssh_options = "A=1\n\n\n".into();
-        assert_eq!(e.collect().unwrap().ssh_options, vec!["A=1"]);
+        e.ssh_options = "ConnectTimeout=5\n\n\n".into();
+        assert_eq!(e.collect().unwrap().ssh_options, vec!["ConnectTimeout=5"]);
     }
 
     // ---- the launcher's own state -------------------------------------

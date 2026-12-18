@@ -62,6 +62,8 @@ pub mod launcher;
 mod outbound;
 pub mod overlay;
 pub mod profiles;
+/// Who the built-in SSH client asks: a window, the manager, or the terminal.
+pub mod prompt;
 pub mod settings;
 pub mod theme;
 pub mod tunnel;

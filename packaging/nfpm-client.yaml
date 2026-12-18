@@ -52,7 +52,6 @@ overrides:
   deb:
     depends:
       - fuse3
-      - openssh-client
       - libxkbcommon-x11-0
       - libxkbcommon0
       # The connection manager draws through eframe's glow backend, which
@@ -66,7 +65,6 @@ overrides:
   rpm:
     depends:
       - fuse3
-      - openssh-clients
       - libxkbcommon-x11
       - libxkbcommon
       # Same reasoning as the deb list above.

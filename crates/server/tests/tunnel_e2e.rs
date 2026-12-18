@@ -1,9 +1,10 @@
-//! End-to-end test of the SSH tunnel plus the protocol client against a real
-//! `lynxrdp-session`, tunnelled through a throwaway `sshd`.
+//! End-to-end test of the built-in SSH client plus the protocol client
+//! against a real `lynxrdp-session`, forwarded through a throwaway `sshd`.
 //!
-//! Skipped unless `sshd`, `ssh` and `Xvfb` are available and a loopback SSH
-//! login for the current user with a generated key works -- unless
-//! `LYNXRDP_REQUIRE_E2E` is set, which makes any of those missing a failure.
+//! Skipped unless `sshd`, `ssh-keygen` and `Xvfb` are available and a
+//! loopback SSH login for the current user with a generated key works --
+//! unless `LYNXRDP_REQUIRE_E2E` is set, which makes any of those missing a
+//! failure. No `ssh` client is needed: the client has its own.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener};
@@ -61,7 +62,7 @@ struct Sshd {
 
 impl Sshd {
     fn start() -> Option<Self> {
-        if !have("sshd") || !have("ssh") || !have("ssh-keygen") {
+        if !have("sshd") || !have("ssh-keygen") {
             return None;
         }
         // sshd needs its compiled-in privilege separation directory.
@@ -178,20 +179,26 @@ fn connects_through_a_real_ssh_tunnel() {
     };
     let (mut session, session_port) = start_session();
 
+    // The sshd's host key is new every run: trusted on first sight and
+    // recorded in a file of the test's own, never the user's known_hosts.
+    // The default prompter answers nothing, so nothing here can ask.
+    let known = tempfile::tempdir().unwrap();
     let cfg = TunnelConfig {
         destination: format!("{}@127.0.0.1", current_user()),
         ssh_port: Some(sshd.port),
         identity: Some(sshd.key.clone()),
         options: vec![
-            "StrictHostKeyChecking=no".into(),
-            "UserKnownHostsFile=/dev/null".into(),
-            "BatchMode=yes".into(),
+            "StrictHostKeyChecking=accept-new".into(),
+            format!(
+                "UserKnownHostsFile={}",
+                known.path().join("known_hosts").display()
+            ),
             "IdentitiesOnly=yes".into(),
         ],
         remote: RemoteTarget::Port(session_port),
         ..Default::default()
     };
-    let mut tunnel = match Tunnel::open(&cfg, Duration::from_secs(20)) {
+    let tunnel = match Tunnel::open(&cfg, Duration::from_secs(20)) {
         Ok(t) => t,
         Err(e) => {
             if skip_unless(false, &format!("ssh login not available here: {e}")) {
@@ -201,17 +208,11 @@ fn connects_through_a_real_ssh_tunnel() {
         }
     };
 
-    // Take the connection the readiness check already made rather than dialling
-    // the local end again, which is what the client itself does -- and here it
-    // is the only thing that can work: with no `--local-port` the local end of
-    // the forward is a Unix socket in a private directory, so `local_addr()` is
-    // `None` and there is no address left to connect to. That makes this the
-    // one test that drives the default (socket) local end through a real ssh
-    // and a real sshd.
-    let stream = tunnel
-        .take_stream()
-        .expect("the tunnel came up without a connection");
-    let mut client = Client::from_stream(stream.into_tcp(), &ConnectOptions::default(), None)
+    // A channel of the SSH connection, which is the only way the client
+    // reaches a server now: this is the one test that drives that path
+    // through a real sshd to a real session.
+    let stream = tunnel.connect().expect("forward a channel to the session");
+    let mut client = Client::from_stream(stream, &ConnectOptions::default(), None)
         .expect("connect through tunnel");
     assert_eq!(client.size(), (400, 300));
 
@@ -225,8 +226,8 @@ fn connects_through_a_real_ssh_tunnel() {
         lynxrdp_client::remote_sessions::run(&cfg, Some((record.pid, record.started + 1))).is_err()
     );
 
-    // A heartbeat proves the full path (client -> ssh -> sshd -> session and
-    // back) carries protocol traffic in both directions.
+    // A heartbeat proves the full path (client -> SSH channel -> sshd ->
+    // session and back) carries protocol traffic in both directions.
     client.ping().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut rtt = false;

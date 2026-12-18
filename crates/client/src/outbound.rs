@@ -2,7 +2,7 @@
 //! thread. An overloaded link is closed rather than dropping input (especially
 //! key/button releases) or accumulating an unbounded backlog of stale input.
 use std::io::Write;
-use std::net::{Shutdown, TcpStream};
+use std::net::Shutdown;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -11,6 +11,8 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use crossbeam_channel::{Receiver, Sender};
 
+use crate::tunnel::LocalStream;
+
 const MAX_MESSAGES: usize = 256;
 /// Visible to the connection's tests, which fail the writer by overfilling it
 /// -- the one way to do so that does not depend on a socket's timing.
@@ -18,7 +20,7 @@ pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const CLOSE_GRACE: Duration = Duration::from_millis(100);
 
 pub(crate) struct Outbound {
-    socket: Arc<TcpStream>,
+    socket: Arc<LocalStream>,
     sender: Option<Sender<Vec<u8>>>,
     queued_bytes: Arc<AtomicUsize>,
     error: Arc<Mutex<Option<String>>>,
@@ -27,7 +29,7 @@ pub(crate) struct Outbound {
 }
 
 impl Outbound {
-    pub fn new(socket: TcpStream) -> Result<Self> {
+    pub fn new(socket: LocalStream) -> Result<Self> {
         // Keep the same OS handle alive on both threads. Windows cancellation
         // must target the handle issuing the write, not a duplicated socket.
         let socket = Arc::new(socket);
@@ -125,9 +127,11 @@ impl Outbound {
 
     fn stop_io(&self) {
         let _ = self.socket.shutdown(Shutdown::Both);
+        // Only a socket can have a send stuck in the kernel; a channel's
+        // write is waiting on the SSH runtime, which the shutdown above
+        // already wakes.
         #[cfg(windows)]
-        {
-            use std::os::windows::io::AsRawSocket;
+        if let Some(socket) = self.socket.raw_socket() {
             use windows_sys::Win32::{Foundation::HANDLE, System::IO::CancelIoEx};
 
             // Winsock shutdown forbids subsequent sends but can leave a send
@@ -137,7 +141,7 @@ impl Outbound {
             // No buffers/handles are freed until the worker has completed.
             // https://learn.microsoft.com/windows/win32/api/ioapiset/nf-ioapiset-cancelioex
             unsafe {
-                CancelIoEx(self.socket.as_raw_socket() as HANDLE, std::ptr::null());
+                CancelIoEx(socket as HANDLE, std::ptr::null());
             }
         }
     }
@@ -167,7 +171,7 @@ impl Drop for Outbound {
 mod tests {
     use super::*;
     use std::io::Read;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::time::Instant;
 
     fn pair() -> (Outbound, TcpStream) {
@@ -177,7 +181,7 @@ mod tests {
             .set_write_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         let (peer, _) = listener.accept().unwrap();
-        (Outbound::new(stream).unwrap(), peer)
+        (Outbound::new(LocalStream::Tcp(stream)).unwrap(), peer)
     }
 
     #[test]

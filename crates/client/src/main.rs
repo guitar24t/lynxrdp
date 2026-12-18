@@ -42,22 +42,26 @@ struct Args {
     /// SSH identity file.
     #[arg(global = true, short = 'i', long)]
     identity: Option<PathBuf>,
-    /// Extra ssh -o option (repeatable), e.g. -o ProxyJump=bastion
+    /// SSH option (repeatable), e.g. -o ProxyJump=bastion. The built-in
+    /// client takes User, Port, HostName, IdentityFile, IdentitiesOnly,
+    /// ProxyJump, ProxyCommand, UserKnownHostsFile, StrictHostKeyChecking,
+    /// HostKeyAlias, ConnectTimeout, ServerAliveInterval, ServerAliveCountMax
+    /// and Compression, and refuses anything else rather than ignore it.
     #[arg(global = true, short = 'o', long = "ssh-option")]
     ssh_options: Vec<String>,
-    /// Path of the ssh executable.
-    #[arg(global = true, long, default_value = "ssh")]
-    ssh: String,
+    /// Gone: LynxRDP has its own SSH client now. Kept only to say so.
+    #[arg(global = true, long, hide = true)]
+    ssh: Option<String>,
     /// LynxRDP port on the remote host's loopback interface.
     #[arg(global = true, long, default_value_t = lynxrdp_proto::DEFAULT_PORT)]
     remote_port: u16,
     /// Forward to a Unix socket on the remote host instead of a TCP port.
     #[arg(long)]
     remote_socket: Option<String>,
-    /// Bind the tunnel's local end to this loopback TCP port instead of a
-    /// private Unix socket. Every process on this machine can then reach it.
-    #[arg(long, default_value_t = 0)]
-    local_port: u16,
+    /// Gone with the external ssh: there is no local end to bind. Kept only
+    /// to say so.
+    #[arg(long, hide = true)]
+    local_port: Option<u16>,
     /// Connect directly to an already tunnelled loopback address and skip
     /// starting ssh (e.g. 127.0.0.1:3390). Only loopback addresses are accepted.
     #[arg(long, conflicts_with = "destination")]
@@ -78,7 +82,8 @@ struct Args {
     /// Do not synchronise the clipboard.
     #[arg(long)]
     no_clipboard: bool,
-    /// Seconds to wait for the tunnel (ssh may prompt for credentials).
+    /// Seconds to wait for the server to answer each SSH connection. Time
+    /// spent answering prompts does not count.
     #[arg(long, default_value_t = 120)]
     tunnel_timeout: u64,
 }
@@ -200,18 +205,33 @@ fn tunnel_config(args: &Args, destination: &str) -> Result<TunnelConfig> {
             Some(p) => RemoteTarget::Socket(p.clone()),
             None => RemoteTarget::Port(args.remote_port),
         },
-        local_port: args.local_port,
-        ssh_program: args.ssh.clone(),
-        extra_args: Vec::new(),
-        // Empty unless the connection manager started us, so a session typed
-        // at a terminal keeps prompting there.
-        env: askpass::ssh_env(),
-        capture_stderr: askpass::wanted(),
+        // A window if the connection manager started us, the terminal if
+        // someone typed this.
+        prompter: lynxrdp_client::prompt::prompter(),
     })
+}
+
+/// Refuse the flags that belonged to the external ssh, saying why, rather
+/// than letting clap call them unknown or quietly accepting them.
+fn refuse_retired_flags(args: &Args) -> Result<()> {
+    if args.ssh.is_some() {
+        bail!(
+            "--ssh is no longer used: LynxRDP connects with its own built-in SSH client, \
+             which reads ~/.ssh/config, your keys and your agent itself"
+        );
+    }
+    if args.local_port.is_some() {
+        bail!(
+            "--local-port is no longer used: the built-in SSH client forwards inside this \
+             process, with no local port for anything else to reach"
+        );
+    }
+    Ok(())
 }
 
 fn run() -> Result<()> {
     let args = Args::parse();
+    refuse_retired_flags(&args)?;
     if let Some(command) = &args.command {
         return run_transfer_command(&args, command);
     }
@@ -245,12 +265,11 @@ fn run() -> Result<()> {
         size: args.size,
         ..Default::default()
     };
-    // For an SSH endpoint this starts ssh and hands over the connection its
-    // readiness check already made: dialling a second one would be a second
-    // client as far as the daemon is concerned, and it would replace the
-    // session this one just attached to.
+    // One connection, made once: a second would be a second client as far
+    // as the daemon is concerned, and it would replace the session this one
+    // just attached to.
     let stream = endpoint.connect()?;
-    let client = Client::from_stream(stream.into_tcp(), &opts, Some(waker))
+    let client = Client::from_stream(stream, &opts, Some(waker))
         .context("connecting to the LynxRDP server")?;
     log::info!(
         "connected to {} as {} (session {}), screen {}x{}",
@@ -285,17 +304,11 @@ fn run() -> Result<()> {
 /// Open a tunnel and a connection to the destination, without a window.
 fn connect_headless(args: &Args, destination: &str) -> Result<(Client, Option<Tunnel>)> {
     let cfg = tunnel_config(args, destination)?;
-    let mut tunnel = Tunnel::open(&cfg, Duration::from_secs(args.tunnel_timeout))?;
+    let tunnel = Tunnel::open(&cfg, Duration::from_secs(args.tunnel_timeout))?;
     let opts = ConnectOptions::default();
-    // Reuse the connection the readiness check already made. Dialling again
-    // would be a second client as far as the daemon is concerned, which
-    // replaces the session the first one just attached to -- and on a Unix
-    // local end there is no address to dial in the first place.
-    let stream = tunnel
-        .take_stream()
-        .context("the tunnel came up without a connection")?;
-    let client = Client::from_stream(stream.into_tcp(), &opts, None)
-        .context("connecting to the LynxRDP server")?;
+    let stream = tunnel.connect()?;
+    let client =
+        Client::from_stream(stream, &opts, None).context("connecting to the LynxRDP server")?;
     Ok((client, Some(tunnel)))
 }
 

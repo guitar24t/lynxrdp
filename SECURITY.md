@@ -57,6 +57,49 @@ are reachable only over the control socket, whose checks the flag does not
 touch. So it can only be in play on a session someone started by hand, and
 on a multi-user host it should not be in play at all.
 
+## SSH on the client
+
+The client speaks SSH itself (`crates/ssh`, on `russh` with `ring`'s
+cryptography) rather than running OpenSSH, so the checks OpenSSH made on the
+client's side are now this project's to get right. They are:
+
+* **Host keys.** Every connection, jump hosts included, is checked against
+  `~/.ssh/known_hosts` (and `known_hosts2`, and `/etc/ssh/ssh_known_hosts`),
+  or the files `UserKnownHostsFile` names. A host seen for the first time is
+  shown with its SHA256 fingerprint and recorded only if the user accepts
+  it, or if they asked for `StrictHostKeyChecking=accept-new`;
+  `StrictHostKeyChecking=yes` refuses it instead. A key that does not match
+  the host's entry, a key marked `@revoked`, and a host known only by keys of
+  other types or by lines that cannot be read are all **refused**, with no
+  setting that connects anyway: `StrictHostKeyChecking=no` is refused when a
+  user types it, and read as `ask` when `~/.ssh/config` says it. The known key
+  types are offered first in the handshake, so an honest server answers with
+  the key on file and an attacker cannot turn a mismatch into a
+  first-connection question by switching key type.
+* **Not supported**, so not trusted: host certificates (no certificate host
+  key algorithm is offered, and `@cert-authority` lines vouch for nothing),
+  Kerberos/GSSAPI, PKCS#11 and FIDO key files (FIDO keys work through an
+  agent).
+* **A known gap, in russh:** it does not check that the host key presented
+  at a rekey is the one accepted when the connection was made, which OpenSSH
+  does. A rekey runs inside the already encrypted and authenticated
+  connection, so only the server that was verified could present a
+  different key there; it is defence in depth that is missing, not the
+  first check.
+* **Credentials** are asked for through a prompter and never stored. A
+  passphrase is asked only for the key the server says it would accept, is
+  held in zeroizing memory, and is dropped once the key is decrypted;
+  passwords and one-time codes are passed to russh, which copies them into
+  the request it sends, and are otherwise not kept. The agent is used where
+  one is running (`SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe, then
+  Pageant); no key is ever added to it.
+* **Options.** Only a fixed set of OpenSSH options is implemented, and one
+  outside it given in a saved connection or on the command line is refused
+  by name: an option the user asked for and the client silently ignored
+  could be a `ProxyJump` that never happened. `ProxyCommand` runs a command
+  through the shell, exactly as OpenSSH does, and so is as trusted as the
+  file or profile it came from.
+
 ## Local users on the client
 
 The client opens local endpoints of its own while it is running, and the
@@ -64,17 +107,17 @@ same question applies to them: what stops another user of the same machine
 reaching in? None of them speaks the LynxRDP protocol, and none is reached
 from the network.
 
-* **The askpass socket, on macOS.** One process there hosts the connection
-  manager and every session window, so SSH's passphrase prompts are
-  answered in that window rather than by a second application: the askpass
-  helper `ssh` runs relays the prompt back over a Unix socket whose path it
-  is handed in `LYNXRDP_ASKPASS_SOCKET`. That socket sits in a temporary
-  directory set to 0700, and the mode is the whole of the protection -- the
-  broker does not check `SO_PEERCRED`. A uid that can traverse that
-  directory can already read the process's memory, so the check would buy
-  nothing. The passphrase is zeroed in place on both sides of the socket
-  once it has been passed on, which defends against a core file and against
-  nothing else.
+* **The SSH forward has no local end.** The client's connection to the
+  server is a channel of its own SSH connection, read and written inside the
+  process. There is no listening port or socket for another user to connect
+  to in its place, which a forward made by an external `ssh` always had:
+  a loopback port belongs to nobody while the user is still answering
+  authentication prompts, and is reachable by every user once bound.
+* **SSH prompts, on macOS.** One process there hosts the connection manager
+  and every session window, and SSH's questions are queued to that window
+  in memory; no socket or second process is involved. On Windows and Linux a
+  session the manager started asks through this same binary run as a child
+  process, whose answer comes back down a pipe from parent to child.
 * **The clipboard's WebDAV server, on macOS.** Pasting files from a session
   mounts a read-only WebDAV volume, which means a loopback TCP listener any
   local user can connect to. Its URL is no secret: `mount_webdav` records
