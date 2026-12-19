@@ -108,7 +108,9 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TERM_COLOR=always \
             -e "LYNXRDP_RELEASE_TAG=$LYNXRDP_RELEASE_TAG" \
             almalinux:9 bash -euo pipefail -c '
-              dnf -y install gcc >/dev/null
+              # alsa-lib-devel: Remote Desktop sound. gcc-c++: OpenH264,
+              # which the client builds from source for Remote Desktop video.
+              dnf -y install gcc gcc-c++ alsa-lib-devel >/dev/null
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
                 | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
               . "$HOME/.cargo/env"

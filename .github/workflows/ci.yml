@@ -334,7 +334,9 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e CARGO_TERM_COLOR=always \
             almalinux:9 bash -euo pipefail -c '
-              dnf -y install gcc python3 >/dev/null
+              # alsa-lib-devel: Remote Desktop sound. gcc-c++: OpenH264,
+              # which the client builds from source for Remote Desktop video.
+              dnf -y install gcc gcc-c++ alsa-lib-devel python3 >/dev/null
               # Check the launcher with the RHEL 9 shell and Python too.
               python3 tools/check-startwm.py
               curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \

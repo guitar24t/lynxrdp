@@ -30,6 +30,15 @@ targets:
     dependencies:
       - framework: Generated/LynxRDPCore.xcframework
         embed: false
+      # The Rust core is a static library, which brings none of the system
+      # libraries it uses with it: Remote Desktop's bulk compression uses
+      # zlib, its H.264 decoder VideoToolbox, Core Media and Core Video, and
+      # its sound Audio Toolbox.
+      - sdk: libz.tbd
+      - sdk: VideoToolbox.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: AudioToolbox.framework
     preBuildScripts:
       - name: Build the Rust core
         script: '"${SRCROOT}/build-rust.sh"'

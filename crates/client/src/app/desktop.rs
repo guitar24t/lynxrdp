@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-type Connected = (Client, AppOptions, Session);
+type Connected = (Remote, AppOptions, Session);
 
 pub fn run(path: Option<PathBuf>, initial: Option<Connected>) -> Result<Option<String>> {
     let event_loop = EventLoop::<Wake>::with_user_event().build()?;
@@ -190,28 +190,51 @@ fn endpoint_for(profile: &Profile) -> Endpoint {
 
 fn connect_profile(
     profile: &Profile,
-    mut endpoint: Endpoint,
+    endpoint: Endpoint,
     proxy: &EventLoopProxy<Wake>,
 ) -> Result<Connected> {
-    let connect = ConnectOptions {
-        size: profile.size,
-        ..Default::default()
+    let mut dialer = if profile.is_rdp() {
+        let mut target =
+            lynxrdp_rdp::RdpTarget::new(profile.host.trim(), crate::connect::pins_path()?);
+        target.port = profile.rdp_port.unwrap_or(lynxrdp_rdp::DEFAULT_PORT);
+        target.user = profile.user.trim().to_string();
+        if let Some((w, h)) = profile.size {
+            (target.width, target.height) = (w, h);
+        }
+        target.sound = profile.sound;
+        target.clipboard = profile.clipboard;
+        target.client_name = crate::CLIENT_NAME.to_string();
+        crate::connect::rdp_dialer(target, profile.remember_password)
+    } else {
+        Dialer::Lynx {
+            endpoint,
+            options: ConnectOptions {
+                size: profile.size,
+                ..Default::default()
+            },
+        }
     };
-    let (waker, slot) = make_waker();
+    let (_waker, slot) = make_waker();
     *slot.lock().unwrap() = Some(proxy.clone());
-    let client = Client::from_stream(endpoint.connect()?, &connect, Some(waker))?;
+    let remote = dialer.dial(Some(super::shared_waker_for(&slot)))?;
+    crate::connect::remember_password(&remote, profile.remember_password);
     Ok((
-        client,
+        remote,
         AppOptions {
             title: profile.name.clone(),
             fullscreen: profile.fullscreen,
             dynamic_resize: profile.dynamic_resize,
             clipboard: profile.clipboard,
-            scale: profile.scale,
+            // A Windows desktop is drawn at the display's own resolution,
+            // with Windows scaling it, rather than magnified.
+            scale: if profile.is_rdp() {
+                Some(1)
+            } else {
+                profile.scale
+            },
         },
         Session {
-            endpoint: Some(endpoint),
-            connect,
+            dialer: Some(dialer),
             waker: slot,
         },
     ))

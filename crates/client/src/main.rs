@@ -86,6 +86,21 @@ struct Args {
     /// spent answering prompts does not count.
     #[arg(long, default_value_t = 120)]
     tunnel_timeout: u64,
+    /// Connect to a Windows computer's own Remote Desktop instead: the
+    /// destination is [user@]host[:port], 3389 unless given.
+    #[arg(long)]
+    rdp: bool,
+    /// The Windows account (user, DOMAIN\user or user@domain), for --rdp;
+    /// asked for if neither this nor the destination gives one.
+    #[arg(long, requires = "rdp")]
+    user: Option<String>,
+    /// Do not play the Windows computer's sound here (--rdp).
+    #[arg(long, requires = "rdp")]
+    no_sound: bool,
+    /// Keep the Windows password in the system keychain once it signs in,
+    /// and use it next time (--rdp).
+    #[arg(long, requires = "rdp")]
+    remember_password: bool,
 }
 
 /// File transfer subcommands. Each opens the same SSH tunnel the desktop
@@ -229,11 +244,58 @@ fn refuse_retired_flags(args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// A Windows computer's own Remote Desktop, in a session window.
+fn run_rdp(args: &Args) -> Result<()> {
+    let Some(destination) = &args.destination else {
+        bail!("--rdp needs the computer to connect to: [user@]host[:port]");
+    };
+    let (user, host, port) = lynxrdp_rdp::parse_destination(destination)?;
+    let mut target = lynxrdp_rdp::RdpTarget::new(host, lynxrdp_client::connect::pins_path()?);
+    target.port = port;
+    target.user = args.user.clone().unwrap_or(user);
+    if let Some((w, h)) = args.size {
+        (target.width, target.height) = (w, h);
+    }
+    target.sound = !args.no_sound;
+    target.clipboard = !args.no_clipboard;
+    target.client_name = lynxrdp_client::CLIENT_NAME.to_string();
+    let mut dialer = lynxrdp_client::connect::rdp_dialer(target, args.remember_password);
+    let (_waker, slot) = lynxrdp_client::app::make_waker();
+    let remote = dialer
+        .dial(Some(lynxrdp_client::app::shared_waker_for(&slot)))
+        .context("connecting to Windows Remote Desktop")?;
+    lynxrdp_client::connect::remember_password(&remote, args.remember_password);
+    log::info!(
+        "connected to {}, screen {}x{}",
+        remote.info().server_name,
+        remote.size().0,
+        remote.size().1
+    );
+    let app_opts = AppOptions {
+        fullscreen: args.fullscreen,
+        title: format!("{destination} (Remote Desktop)"),
+        dynamic_resize: !args.no_dynamic_resize,
+        clipboard: !args.no_clipboard,
+        scale: Some(1),
+    };
+    let session = Session {
+        dialer: Some(dialer),
+        waker: slot,
+    };
+    if let Some(reason) = App::run(remote, app_opts, session)? {
+        log::info!("session closed: {reason}");
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let args = Args::parse();
     refuse_retired_flags(&args)?;
     if let Some(command) = &args.command {
         return run_transfer_command(&args, command);
+    }
+    if args.rdp {
+        return run_rdp(&args);
     }
     // The endpoint, not a connection: the session window keeps it and dials it
     // again if the link drops, so the way back is the same way it came. The
@@ -287,8 +349,10 @@ fn run() -> Result<()> {
         scale: args.scale,
     };
     let session = Session {
-        endpoint: Some(endpoint),
-        connect: opts,
+        dialer: Some(lynxrdp_client::remote::Dialer::Lynx {
+            endpoint,
+            options: opts,
+        }),
         waker: slot,
     };
     let reason = App::run(client, app_opts, session)?;

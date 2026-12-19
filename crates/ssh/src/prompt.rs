@@ -49,6 +49,15 @@ pub trait Prompter: Send + Sync {
     /// Whether to trust a host seen for the first time. `true` records it.
     fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool;
 
+    /// A yes-or-no question in words of the caller's own, such as whether to
+    /// trust a Windows computer's Remote Desktop certificate. The default
+    /// says no, which cancels whatever asked: a prompter that cannot ask is
+    /// one that must not agree.
+    fn confirm(&self, text: &str) -> bool {
+        let _ = text;
+        false
+    }
+
     /// Text the server wants shown: a pre-login banner, or the instructions
     /// that come with keyboard-interactive prompts. Ignoring it is allowed.
     fn show(&self, text: &str) {

@@ -41,10 +41,13 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey, Physi
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::clipchange::ClipboardWatcher;
-use crate::connection::{Client, ClientEvent, ConnectOptions};
+#[cfg(test)]
+use crate::connection::Client;
+use crate::connection::{ClientEvent, ConnectOptions};
 use crate::keymap;
 use crate::overlay::{self, Overlay};
 use crate::profiles::MAX_SCALE;
+use crate::remote::{Dialer, Remote};
 use crate::tunnel::{Endpoint, KillHandle};
 use lynxrdp_filecopy::FetchReply;
 
@@ -154,11 +157,12 @@ pub struct AppOptions {
 /// the GUI was handed a `Client` and nothing else, so it could not so much as
 /// ask whether `ssh` was still alive, let alone dial through it again.
 pub struct Session {
-    /// How to reach the server again, when there is a way.
-    pub endpoint: Option<Endpoint>,
-    /// The options the first connection was made with. A reconnection asks
-    /// for the same features, or it would be a different session.
-    pub connect: ConnectOptions,
+    /// How to reach the server again, when there is a way: a LynxRDP
+    /// session's endpoint, with the options the first connection was made
+    /// with (a reconnection asks for the same features, or it would be a
+    /// different session), or a Windows computer with the password it
+    /// signed in with.
+    pub dialer: Option<Dialer>,
     /// Where the event loop proxy lives, so a reconnected client's reader
     /// thread can wake this loop the way the first one does.
     pub waker: WakerSlot,
@@ -322,7 +326,7 @@ pub(crate) struct Notice {
 struct Attempt {
     /// The endpoint comes back whatever happens, so a failed attempt does not
     /// take the tunnel with it.
-    done: crossbeam_channel::Receiver<(Endpoint, Result<Client>)>,
+    done: crossbeam_channel::Receiver<(Dialer, Result<Remote>)>,
     /// Stops an ssh the attempt may be starting, at exit, when the worker
     /// holding the endpoint cannot be waited for.
     kill: KillHandle,
@@ -340,7 +344,7 @@ struct Gfx {
 
 /// The application state.
 pub struct App {
-    client: Client,
+    client: Remote,
     opts: AppOptions,
     gfx: Option<Gfx>,
     cursor: Option<CursorImage>,
@@ -493,7 +497,8 @@ mod resize;
 
 impl App {
     /// Wrap a connected client.
-    pub fn new(client: Client, opts: AppOptions, session: Session) -> Self {
+    pub fn new(client: impl Into<Remote>, opts: AppOptions, session: Session) -> Self {
+        let client = client.into();
         let clipboard = if opts.clipboard {
             match arboard::Clipboard::new() {
                 Ok(c) => Some(c),
@@ -580,7 +585,12 @@ impl App {
     ///
     /// `waker` is the slot returned by [`make_waker`]; it is filled with the
     /// event loop proxy so the network reader thread can wake the loop.
-    pub fn run(client: Client, opts: AppOptions, session: Session) -> Result<Option<String>> {
+    pub fn run(
+        client: impl Into<Remote>,
+        opts: AppOptions,
+        session: Session,
+    ) -> Result<Option<String>> {
+        let client = client.into();
         #[cfg(target_os = "macos")]
         return desktop::run(None, Some((client, opts, session)));
         #[cfg(not(target_os = "macos"))]
@@ -588,7 +598,7 @@ impl App {
     }
 
     #[cfg(not(target_os = "macos"))]
-    fn run_separate(client: Client, opts: AppOptions, session: Session) -> Result<Option<String>> {
+    fn run_separate(client: Remote, opts: AppOptions, session: Session) -> Result<Option<String>> {
         let event_loop = EventLoop::<Wake>::with_user_event()
             .build()
             .context("creating event loop")?;
@@ -730,6 +740,7 @@ impl App {
         if !self.scale_pinned {
             self.scale = display_scale(window.scale_factor());
         }
+        self.client.set_scale(windows_scale(window.scale_factor()));
         let inner = window.inner_size();
         let (base, scale) = if self.scale != old_scale {
             ((w, h), self.scale)
@@ -802,9 +813,16 @@ impl App {
         }
     }
 
-    /// Send a key event, if there is a link to send it down.
-    fn send_key(&self, keysym: u32, down: bool) {
-        self.send(&Message::KeyEvent { keysym, down });
+    /// Send a key event, if there is a link to send it down: the keysym to
+    /// a LynxRDP session, the physical key's scancode to Remote Desktop.
+    fn send_key(&self, physical: PhysicalKey, keysym: u32, down: bool) {
+        if self.link_up() {
+            let code = match physical {
+                PhysicalKey::Code(code) => Some(format!("{code:?}")),
+                PhysicalKey::Unidentified(_) => None,
+            };
+            let _ = self.client.key(code.as_deref(), keysym, down);
+        }
     }
 
     /// Repaint the window and present what actually changed.
@@ -926,12 +944,15 @@ impl App {
         // conflating them makes a buffer age of 2 repaint the whole window for
         // ever.
         let (regions, changed) = present_plan(win, full, &own, &stale.unwrap_or_default());
+        // Held for the blit: a Remote Desktop session writes into this from
+        // its own thread, and waits meanwhile.
+        let framebuffer = self.client.framebuffer();
         for r in &regions {
             blit_rect_scaled(
                 &mut buf,
                 size.width,
                 size.height,
-                self.client.framebuffer(),
+                &framebuffer,
                 *r,
                 self.scale,
                 &mut self.row,
@@ -951,6 +972,7 @@ impl App {
                 );
             }
         }
+        drop(framebuffer);
         // After the blit and before the cursor: the bar sits over the remote
         // screen and under the pointer, and it is drawn into this buffer
         // rather than into the framebuffer the next frame will diff against.
@@ -1281,7 +1303,7 @@ impl App {
         self.forget_transfers();
         let fate = classify(&reason);
         self.attempts = 0;
-        self.link = match (fate, self.session.endpoint.is_some()) {
+        self.link = match (fate, self.session.dialer.is_some()) {
             (Fate::Fatal, _) => Link::Gone { reason, since: now },
             // Nothing to reconnect through is not a state to offer a retry
             // from; the window still stays up and still says what happened.
@@ -1354,7 +1376,7 @@ impl App {
             return;
         };
         let reason = self.link.reason().to_string();
-        let Some(endpoint) = self.session.endpoint.take() else {
+        let Some(dialer) = self.session.dialer.take() else {
             // Only reachable if a worker went away holding it. Saying so beats
             // a window that offers a retry and then does nothing when asked.
             self.link = Link::Gone {
@@ -1370,21 +1392,18 @@ impl App {
             attempt: self.attempts,
             next_try: now,
         };
-        let opts = self.session.connect.clone();
-        let reader_waker = waker_for(&self.session.waker);
+        let reader_waker = shared_waker_for(&self.session.waker);
         let nudge = waker_for(&self.session.waker);
-        let kill = endpoint.kill_handle();
+        let kill = dialer.kill_handle();
         let (tx, rx) = crossbeam_channel::bounded(1);
         let spawned = std::thread::Builder::new()
             .name("lynxrdp-reconnect".into())
             .spawn(move || {
-                let mut endpoint = endpoint;
-                let result = endpoint
-                    .connect()
-                    .and_then(|s| Client::from_stream(s, &opts, Some(reader_waker)));
-                // The endpoint goes back whatever happened, so a failed
+                let mut dialer = dialer;
+                let result = dialer.dial(Some(reader_waker));
+                // The dialer goes back whatever happened, so a failed
                 // attempt does not take a live tunnel with it.
-                let _ = tx.send((endpoint, result));
+                let _ = tx.send((dialer, result));
                 nudge();
             });
         match spawned {
@@ -1407,9 +1426,9 @@ impl App {
     fn poll_reconnect(&mut self, now: Instant) {
         if let Some(a) = &self.attempt {
             match a.done.try_recv() {
-                Ok((endpoint, result)) => {
+                Ok((dialer, result)) => {
                     self.attempt = None;
-                    self.session.endpoint = Some(endpoint);
+                    self.session.dialer = Some(dialer);
                     match result {
                         Ok(client) => self.adopt(client, now),
                         Err(e) => self.attempt_failed(format!("{e:#}"), now),
@@ -1453,7 +1472,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        if self.attempts >= RETRY_BUDGET || self.session.endpoint.is_none() {
+        if self.attempts >= RETRY_BUDGET || self.session.dialer.is_none() {
             self.link = Link::Lost {
                 reason: format!("{reason} (gave up after {} attempts)", self.attempts),
                 since,
@@ -1472,7 +1491,7 @@ impl App {
     }
 
     /// Take over a freshly connected client.
-    fn adopt(&mut self, client: Client, now: Instant) {
+    fn adopt(&mut self, client: Remote, now: Instant) {
         let (w, h) = client.size();
         log::info!(
             "reconnected to {} as {} (session {}), screen {w}x{h}",
@@ -1818,13 +1837,14 @@ impl App {
         }
         for &(physical, ks) in &synth {
             self.pressed_keys.push((physical, ks));
-            self.send_key(ks, true);
+            self.send_key(physical, ks, true);
         }
-        self.send_key(keysym::DELETE, true);
-        self.send_key(keysym::DELETE, false);
-        for &(_, ks) in synth.iter().rev() {
+        let delete = PhysicalKey::Code(KeyCode::Delete);
+        self.send_key(delete, keysym::DELETE, true);
+        self.send_key(delete, keysym::DELETE, false);
+        for &(physical, ks) in synth.iter().rev() {
             self.pressed_keys.retain(|&(_, k)| k != ks);
-            self.send_key(ks, false);
+            self.send_key(physical, ks, false);
         }
     }
 
@@ -2422,7 +2442,13 @@ impl App {
             return None;
         }
         if key.down {
-            let ks = keysym_of(key.logical, key.location)?;
+            let ks = match keysym_of(key.logical, key.location) {
+                Some(ks) => ks,
+                // Remote Desktop sends the physical key, which a key with no
+                // keysym (a media key, a Japanese key) still has.
+                None if self.client.is_rdp() && matches!(key.physical, PhysicalKey::Code(_)) => 0,
+                None => return None,
+            };
             match self
                 .pressed_keys
                 .iter()
@@ -2436,13 +2462,13 @@ impl App {
                 Some(i) => {
                     let held = self.pressed_keys[i].1;
                     if held != ks {
-                        self.send_key(held, false);
+                        self.send_key(key.physical, held, false);
                         self.pressed_keys[i].1 = ks;
                     }
                 }
                 None => self.pressed_keys.push((key.physical, ks)),
             }
-            self.send_key(ks, true);
+            self.send_key(key.physical, ks, true);
         } else {
             // The keysym the press went out as, whatever this release says
             // (see `pressed_keys`). A release with no press on record is
@@ -2456,19 +2482,27 @@ impl App {
             {
                 Some(i) => self.pressed_keys.swap_remove(i).1,
                 None => {
-                    let ks = keysym_of(key.logical, key.location)?;
+                    let ks = match keysym_of(key.logical, key.location) {
+                        Some(ks) => ks,
+                        None if self.client.is_rdp()
+                            && matches!(key.physical, PhysicalKey::Code(_)) =>
+                        {
+                            0
+                        }
+                        None => return None,
+                    };
                     self.pressed_keys.retain(|&(_, k)| k != ks);
                     ks
                 }
             };
-            self.send_key(ks, false);
+            self.send_key(key.physical, ks, false);
         }
         None
     }
 
     fn release_all_keys(&mut self) {
-        for (_, ks) in std::mem::take(&mut self.pressed_keys) {
-            self.send_key(ks, false);
+        for (physical, ks) in std::mem::take(&mut self.pressed_keys) {
+            self.send_key(physical, ks, false);
         }
         // The releases for these will arrive with the window unfocused, or not
         // at all; either way there is nothing left to match them against.
@@ -2909,6 +2943,18 @@ pub fn make_waker() -> (Box<dyn Fn() + Send>, WakerSlot) {
     (f, slot)
 }
 
+/// A wake callback that can be shared, as a Remote Desktop session's is.
+pub fn shared_waker_for(slot: &WakerSlot) -> Arc<dyn Fn() + Send + Sync> {
+    let slot = slot.clone();
+    Arc::new(move || {
+        if let Ok(guard) = slot.lock() {
+            if let Some(p) = guard.as_ref() {
+                let _ = p.send_event(Wake);
+            }
+        }
+    })
+}
+
 /// Another wake callback for a slot that already exists.
 ///
 /// A reconnection needs two: one for the new client's reader thread and one
@@ -2951,6 +2997,28 @@ fn remote_size_for(size: PhysicalSize<u32>, scale: u32) -> (u32, u32) {
 /// Rounded, because the magnification is a whole number or it is resampling;
 /// clamped to [`MAX_SCALE`], which is the same ceiling the saved connections
 /// use, so a profile and a display cannot disagree about what is possible.
+/// The display scaling Windows is asked for, in percent: the display's own,
+/// at the nearest step Windows offers. A Remote Desktop session is drawn at
+/// the display's full resolution, so on a 2x screen it is 200% -- text the
+/// size it should be, and sharp, where magnifying a 100% desktop would make
+/// it big and blocky.
+pub fn windows_scale(window_scale: f64) -> u32 {
+    const STEPS: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+    if !window_scale.is_finite() {
+        return 100;
+    }
+    let want = window_scale * 100.0;
+    STEPS
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            (f64::from(*a) - want)
+                .abs()
+                .total_cmp(&(f64::from(*b) - want).abs())
+        })
+        .unwrap_or(100)
+}
+
 pub fn display_scale(window_scale: f64) -> u32 {
     if !window_scale.is_finite() {
         return 1;
@@ -3110,6 +3178,9 @@ impl ApplicationHandler<Wake> for App {
                 self.request_redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                // Windows does its own scaling: tell it, and the next resize
+                // carries it.
+                self.client.set_scale(windows_scale(scale_factor));
                 // Dragged to a monitor with a different DPI. The window keeps
                 // its logical size, so its physical size has just changed by
                 // the same ratio as the magnification is about to -- which
@@ -3275,14 +3346,18 @@ impl ApplicationHandler<Wake> for App {
         if self.link_up() {
             self.release_all_keys();
             // Release Shift/Control keysym remnants explicitly for safety.
-            self.send_key(keysym::SHIFT_L, false);
+            self.send_key(
+                PhysicalKey::Code(KeyCode::ShiftLeft),
+                keysym::SHIFT_L,
+                false,
+            );
             self.client
                 .disconnect(self.exit_reason.as_deref().unwrap_or("client exiting"));
         }
         // The tunnel goes the same way as the files above, and for the same
         // reason: after the goodbye, because it carries the goodbye.
-        if let Some(endpoint) = self.session.endpoint.as_mut() {
-            endpoint.close();
+        if let Some(dialer) = self.session.dialer.as_mut() {
+            dialer.close();
         }
     }
 }
@@ -4772,11 +4847,24 @@ mod tests {
                 scale: Some(1),
             },
             Session {
-                endpoint,
-                connect,
+                dialer: endpoint.map(|endpoint| Dialer::Lynx {
+                    endpoint,
+                    options: connect,
+                }),
                 waker: make_waker().1,
             },
         )
+    }
+
+    #[test]
+    fn windows_is_asked_for_the_displays_scale_at_its_nearest_step() {
+        assert_eq!(windows_scale(1.0), 100);
+        assert_eq!(windows_scale(2.0), 200);
+        assert_eq!(windows_scale(1.25), 125);
+        assert_eq!(windows_scale(1.3), 125);
+        assert_eq!(windows_scale(2.6), 250);
+        assert_eq!(windows_scale(9.0), 500);
+        assert_eq!(windows_scale(f64::NAN), 100);
     }
 
     #[test]
@@ -5104,7 +5192,7 @@ mod tests {
             app.full_redraw,
             "the new client's first frame is a whole one"
         );
-        assert!(app.session.endpoint.is_some(), "the endpoint came back");
+        assert!(app.session.dialer.is_some(), "the endpoint came back");
 
         // And the session was actually told, on the new link.
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -5159,7 +5247,10 @@ mod tests {
         // waits, rather than dialling a dead host until the battery runs out.
         let (addr, _seen) = fake_session(1);
         let mut app = test_app(addr, Some(Endpoint::direct(addr).unwrap()));
-        app.session.endpoint = Some(Endpoint::direct(refusing_addr()).unwrap());
+        app.session.dialer = Some(Dialer::Lynx {
+            endpoint: Endpoint::direct(refusing_addr()).unwrap(),
+            options: ConnectOptions::default(),
+        });
         app.on_link_lost("connection closed".into());
 
         let deadline = Instant::now() + Duration::from_secs(60);

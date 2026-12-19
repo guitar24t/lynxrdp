@@ -389,6 +389,35 @@ Closing the window disconnects but leaves the session running. Reconnect
 later to pick up where you left off. Connecting again from another device
 takes the session over.
 
+### Windows computers (Remote Desktop)
+
+The same client connects to a Windows computer's own Remote Desktop, with no
+LynxRDP server: in the connection manager choose **Windows Remote Desktop**
+as the connection's kind, or on the command line:
+
+```sh
+lynxrdp --rdp me@outlook.com@my-pc        # port 3389 unless given
+lynxrdp --rdp my-pc --user 'CORP\rob' --remember-password
+```
+
+Turn on Remote Desktop on the computer (Settings > System > Remote Desktop,
+on Windows Pro, Enterprise or Server) and reach it over your network, a VPN
+or similar. The session follows the window's size, at the display's own
+resolution with Windows scaling it, so text is sharp on a high-density
+screen. Video plays over Windows' graphics pipeline as H.264, decoded by the
+platform (VideoToolbox, Media Foundation, or OpenH264 on Linux); the
+computer's sound plays here, and clipboard text is shared both ways.
+**Ctrl+Alt+Del** goes to the computer with the same accelerator as for a
+LynxRDP session.
+
+The first connection shows the computer's certificate and asks whether to
+trust it -- compare its thumbprint with the one in Certificates (Local
+Computer) > Remote Desktop on the computer. A different certificate later is
+refused; if Windows renewed it, use **Forget this computer's certificate** in
+the connection's settings. The password is asked for each time unless the
+connection is set to remember it, which keeps it in the system keychain. See
+[SECURITY.md](SECURITY.md).
+
 ## Managing running desktops
 
 Select a saved connection and choose **Connection > Running Desktops**.
@@ -671,3 +700,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works and
 ## License
 
 MIT.
+
+The client includes IronRDP (MIT or Apache-2.0), symphonia's AAC decoder
+(MPL-2.0) and, on Linux, Cisco's OpenH264 (BSD-2-Clause), which the client
+builds from source. Cisco's H.264 patent licence covers only the OpenH264
+binaries Cisco itself distributes, not a build like this one; on Windows and
+Apple platforms H.264 is decoded by the operating system instead.

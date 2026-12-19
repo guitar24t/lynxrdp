@@ -25,6 +25,10 @@ lynxrdp-filecopy = { path = "../filecopy" }
 lynxrdp-core = { path = "../core" }
 # The built-in SSH client: prompt.rs implements its Prompter.
 lynxrdp-ssh = { path = "../ssh" }
+lynxrdp-rdp = { path = "../rdp" }
+# Remembered Windows passwords, in the system's own keychain: Keychain,
+# Credential Manager, or the Secret Service (over zbus, so no libdbus).
+keyring = "4"
 # Hidden input for a passphrase asked on the terminal (prompt.rs): termios on
 # Unix, the console API on Windows, neither of which is worth a hand-rolled
 # copy.

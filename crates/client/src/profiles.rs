@@ -68,6 +68,23 @@ fn default_true() -> bool {
 }
 
 /// One saved connection.
+/// What a saved connection speaks.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// A LynxRDP session on a Linux server, over SSH.
+    #[default]
+    Lynx,
+    /// A Windows computer's own Remote Desktop.
+    Rdp,
+}
+
+impl Protocol {
+    fn is_lynx(&self) -> bool {
+        *self == Self::Lynx
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
@@ -118,6 +135,21 @@ pub struct Profile {
     /// Synchronise the clipboard.
     #[serde(default = "default_true")]
     pub clipboard: bool,
+    /// What the connection speaks: LynxRDP over SSH unless the file says
+    /// `rdp`, so every file written before Remote Desktop reads as it did.
+    #[serde(skip_serializing_if = "Protocol::is_lynx")]
+    pub protocol: Protocol,
+    /// Remote Desktop's port on the Windows computer. `None` is 3389.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rdp_port: Option<u16>,
+    /// Keep the Windows password in the system keychain. Off unless the
+    /// user turns it on; the one stored secret LynxRDP has, and never in
+    /// this file.
+    #[serde(skip_serializing_if = "is_false")]
+    pub remember_password: bool,
+    /// Play the Windows computer's sound here.
+    #[serde(default = "default_true")]
+    pub sound: bool,
 }
 
 impl Profile {
@@ -130,8 +162,22 @@ impl Profile {
             name: name.into(),
             dynamic_resize: true,
             clipboard: true,
+            sound: true,
             ..Default::default()
         }
+    }
+
+    pub fn is_rdp(&self) -> bool {
+        self.protocol == Protocol::Rdp
+    }
+
+    /// `host:port` of a Remote Desktop connection, as its certificate is
+    /// pinned and its password remembered.
+    pub fn rdp_endpoint(&self) -> String {
+        lynxrdp_rdp::endpoint(
+            self.host.trim(),
+            self.rdp_port.unwrap_or(lynxrdp_rdp::DEFAULT_PORT),
+        )
     }
 
     /// `user@host`, or just the host when no user is set.
@@ -169,6 +215,21 @@ impl Profile {
         }
         if self.host.starts_with('-') || self.user.starts_with('-') {
             return Some("The host and user must not start with '-'.".into());
+        }
+        if self.is_rdp() {
+            // A Windows account can be an e-mail address, DOMAIN\user, or
+            // have spaces in it; it goes as an argument of its own.
+            if self.rdp_port == Some(0) {
+                return Some("Ports must be between 1 and 65535.".into());
+            }
+            if let Some((w, h)) = self.size {
+                if w < MIN_SCREEN_SIDE || h < MIN_SCREEN_SIDE {
+                    return Some(format!(
+                        "The screen size must be at least {MIN_SCREEN_SIDE}x{MIN_SCREEN_SIDE}."
+                    ));
+                }
+            }
+            return None;
         }
         if self.user.contains('@') || self.user.split_whitespace().count() > 1 {
             return Some("The user must not contain '@' or spaces.".into());
@@ -227,6 +288,9 @@ impl Profile {
     /// spawns the binary directly, so a host or option containing a space or
     /// a quote cannot turn into extra arguments.
     pub fn args(&self) -> Vec<String> {
+        if self.is_rdp() {
+            return self.rdp_args();
+        }
         let mut args = vec![self.destination()];
         if let Some(port) = self.ssh_port {
             args.push("--port".into());
@@ -260,6 +324,39 @@ impl Profile {
         }
         if !self.clipboard {
             args.push("--no-clipboard".into());
+        }
+        args
+    }
+}
+
+impl Profile {
+    /// The command line that starts a Remote Desktop session: `--rdp` and
+    /// the computer, with the account as an argument of its own, since it
+    /// may have an `@` or a space in it.
+    fn rdp_args(&self) -> Vec<String> {
+        let mut args = vec!["--rdp".to_string(), self.rdp_endpoint()];
+        if !self.user.trim().is_empty() {
+            args.push("--user".into());
+            args.push(self.user.trim().to_string());
+        }
+        if let Some((w, h)) = self.size {
+            args.push("--size".into());
+            args.push(format!("{w}x{h}"));
+        }
+        if self.fullscreen {
+            args.push("--fullscreen".into());
+        }
+        if !self.dynamic_resize {
+            args.push("--no-dynamic-resize".into());
+        }
+        if !self.clipboard {
+            args.push("--no-clipboard".into());
+        }
+        if !self.sound {
+            args.push("--no-sound".into());
+        }
+        if self.remember_password {
+            args.push("--remember-password".into());
         }
         args
     }
@@ -740,6 +837,53 @@ mod tests {
         let store = Profiles::from_toml(text).unwrap();
         assert!(!store.items[0].clipboard);
         assert!(store.items[0].dynamic_resize);
+    }
+
+    #[test]
+    fn a_file_from_before_remote_desktop_reads_as_it_did() {
+        let text = "[[connection]]\nname = \"old\"\nhost = \"h\"\nuser = \"me\"\n";
+        let store = Profiles::from_toml(text).unwrap();
+        assert_eq!(store.items[0].protocol, Protocol::Lynx);
+        assert!(!store.items[0].is_rdp());
+        // And writing it back adds nothing a file before it would not have had.
+        let written = store.to_toml();
+        assert!(!written.contains("protocol"), "{written}");
+        assert!(!written.contains("remember_password"), "{written}");
+    }
+
+    #[test]
+    fn a_remote_desktop_connection_round_trips_and_starts_with_its_own_arguments() {
+        let mut p = Profile::new("pc");
+        p.protocol = Protocol::Rdp;
+        p.host = "pc.local".into();
+        p.user = "me@outlook.com".into();
+        p.rdp_port = Some(3390);
+        p.remember_password = true;
+        p.sound = false;
+        assert_eq!(p.problem(), None, "an e-mail account is a Windows account");
+        let mut store = Profiles::default();
+        store.upsert(p.clone());
+        let back = Profiles::from_toml(&store.to_toml()).unwrap();
+        assert_eq!(back.items[0], p);
+        assert_eq!(
+            p.args(),
+            [
+                "--rdp",
+                "pc.local:3390",
+                "--user",
+                "me@outlook.com",
+                "--no-sound",
+                "--remember-password"
+            ]
+        );
+        assert_eq!(p.rdp_endpoint(), "pc.local:3390");
+        // The forms Windows takes an account in.
+        for user in ["CORP\\rob", "Rob Smith", "rob@CORP"] {
+            p.user = user.into();
+            assert_eq!(p.problem(), None, "{user}");
+        }
+        p.rdp_port = Some(0);
+        assert!(p.problem().is_some());
     }
 
     #[test]
