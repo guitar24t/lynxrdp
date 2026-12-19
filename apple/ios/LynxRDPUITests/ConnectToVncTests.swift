@@ -135,6 +135,78 @@ final class ConnectToVncTests: XCTestCase {
         choose("Double-tap and drag", in: app)
     }
 
+    /// A Mac sends no pointer shape: the app's arrow stands in, at the
+    /// pointer, so it can be found and moved.
+    func testAMacThatSendsNoPointerShowsAnArrow() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let port = env["LYNXRDP_TEST_VNC_NO_POINTER_PORT"] else {
+            throw XCTSkip("LYNXRDP_TEST_VNC_NO_POINTER_PORT names a VNC server that sends no pointer: see test-vnc-server.sh")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["LYNXRDP_DATA_DIR"] = "uitest-\(UUID().uuidString)"
+        app.launch()
+        app.buttons["Add a connection"].tap()
+        let vnc = app.buttons["VNC"]
+        XCTAssertTrue(vnc.waitForExistence(timeout: 5))
+        vnc.tap()
+        type("127.0.0.1", into: app.textFields["host"])
+        type("rob", into: app.textFields["user"])
+        type(port, into: app.textFields["vncPort"])
+        app.navigationBars.buttons["Save"].tap()
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let password = app.secureTextFields["vnc-password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 30), "asked for the Mac's password")
+        password.tap()
+        password.typeText("pass")
+        app.buttons["Sign In"].tap()
+        let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        sleep(2)
+        let shot = XCUIScreen.main.screenshot()
+        if let dir = ProcessInfo.processInfo.environment["LYNXRDP_TEST_SCREENSHOTS"] {
+            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("4-no-pointer.png"))
+        }
+        // The pointer starts in the middle of the desktop, which is in the
+        // middle of the screen; the arrow's black outline runs down and to
+        // the right of it, where the picture has no black at all.
+        let black = Self.blackPixels(shot, nearCentre: 20 * UIScreen.main.scale)
+        XCTAssertGreaterThan(black, 20, "an arrow at the pointer (\(black) black pixels)")
+        app.buttons["Disconnect"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
+    }
+
+    /// Black pixels in the square of side `2 * reach` beside the screen's
+    /// centre, down and to the right of it.
+    private static func blackPixels(_ shot: XCUIScreenshot, nearCentre reach: CGFloat) -> Int {
+        guard let image = shot.image.cgImage else { return 0 }
+        let (w, h) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return 0 }
+        let (cx, cy, r) = (w / 2, h / 2, Int(reach * 2))
+        var count = 0
+        for y in max(0, cy - 4)..<min(h, cy + r) {
+            for x in max(0, cx - 4)..<min(w, cx + r) {
+                let i = (y * w + x) * 4
+                if pixels[i] < 40 && pixels[i + 1] < 40 && pixels[i + 2] < 40 { count += 1 }
+            }
+        }
+        return count
+    }
+
     /// Pick how touch drags, in Settings.
     private func choose(_ drag: String, in app: XCUIApplication) {
         app.buttons["settings"].tap()

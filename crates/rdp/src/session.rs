@@ -1169,7 +1169,7 @@ fn cursor_image(pointer: &DecodedPointer) -> CursorImage {
 }
 
 /// Windows' default pointer, for when the server asks for it by name: a
-/// black arrow outlined in white.
+/// white arrow outlined in black.
 fn default_arrow() -> CursorImage {
     const ROWS: [&str; 19] = [
         "X..........",

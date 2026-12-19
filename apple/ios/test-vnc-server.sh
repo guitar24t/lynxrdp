@@ -10,7 +10,9 @@
 # with Apple's sign-in as rob, never asked a Mac's screen to change size,
 # and dragged with the button held both ways: tap, then touch again and
 # move; and, chosen in Settings, press and hold then move.
-# Screenshots of each step are left in build/vnc-test-screenshots.
+# A second server sends no pointer shape, as a Mac does not, and the app
+# must show its own arrow. Screenshots of each step are left in
+# build/vnc-test-screenshots.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,13 +35,18 @@ port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); p
 (cd "$root" && cargo build -q -p lynxrdp-vnc-testserver)
 "$root/target/debug/lynxrdp-vnc-testserver" --bind "127.0.0.1:$port" --auth apple --user rob --pass pass > "$log" 2>&1 &
 server=$!
-trap 'kill $server 2>/dev/null' EXIT
-for _ in $(seq 50); do grep -q '^listening' "$log" && break; sleep 0.2; done
+# A second, as a Mac that sends no pointer shape.
+bare_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+"$root/target/debug/lynxrdp-vnc-testserver" --bind "127.0.0.1:$bare_port" --auth apple --user rob --pass pass --no-cursor > "$log.bare" 2>&1 &
+bare=$!
+trap 'kill $server $bare 2>/dev/null' EXIT
+for _ in $(seq 50); do grep -q '^listening' "$log" && grep -q '^listening' "$log.bare" && break; sleep 0.2; done
 
 cd "$here"
 [ -e Generated/liblynxrdp_mobile.a ] || ./build-rust.sh
 xcodegen generate --quiet
 TEST_RUNNER_LYNXRDP_TEST_VNC_PORT="$port" \
+TEST_RUNNER_LYNXRDP_TEST_VNC_NO_POINTER_PORT="$bare_port" \
 TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
     xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
         -destination "id=$device" -derivedDataPath build/dd \
