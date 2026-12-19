@@ -154,6 +154,39 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(c.remembersPassword)
     }
 
+    func testATerminalIsAnSSHConnectionAndKeepsItsRtermChoice() throws {
+        var c = Connection()
+        c.kind = .terminal
+        c.host = "box"
+        XCTAssertTrue(c.usesSSH)
+        XCTAssertEqual(c.problem, "Enter the user name.")
+        c.user = "rob"
+        c.useRterm = true
+        XCTAssertNil(c.problem)
+        let again = try JSONDecoder().decode(Connection.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(again, c)
+        // Saved before terminals: no rterm.
+        let json = #"{"id":"\#(UUID().uuidString)","kind":"terminal","host":"box","user":"rob"}"#
+        XCTAssertFalse(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)).useRterm)
+    }
+
+    func testATerminalSaysHowItEndedAsASentence() {
+        XCTAssertEqual(TerminalModel.sentence("Terminal closed: the shell ended."), "The shell ended.")
+        XCTAssertEqual(
+            TerminalModel.sentence("Terminal closed: detached from the rterm session main, which goes on running on box."),
+            "Detached from the rterm session main, which goes on running on box.")
+        XCTAssertEqual(TerminalModel.sentence("The connection was lost."), "The connection was lost.")
+    }
+
+    func testAnRtermSessionIsDescribedByWhatItHas() {
+        let s = RtermSession(name: "main", status: "detached", age: "3h", size: "120x30", title: "vim")
+        XCTAssertEqual(TerminalModel.detail(s), "3h · 120x30 · vim")
+        let bare = RtermSession(name: "x", status: "attached", age: "1m", size: "", title: "")
+        XCTAssertEqual(TerminalModel.detail(bare), "1m")
+        XCTAssertNil(rtermNameProblem(name: "build-2"))
+        XCTAssertNotNil(rtermNameProblem(name: "two words"))
+    }
+
     func testConnectionsSurviveARestart() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }

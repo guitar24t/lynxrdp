@@ -28,6 +28,7 @@ lynxrdp-core = { path = "../core" }
 lynxrdp-ssh = { path = "../ssh" }
 lynxrdp-rdp = { path = "../rdp" }
 lynxrdp-vnc = { path = "../vnc" }
+lynxrdp-rterm = { path = "../rterm" }
 lynxrdp-proto = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
@@ -37,6 +38,7 @@ thiserror = "2"
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
 
 [dev-dependencies]
+lynxrdp-test-sshd = { path = "../test-sshd" }
 lynxrdp-rdp-testserver = { path = "../rdp-testserver" }
 lynxrdp-vnc-testserver = { path = "../vnc-testserver" }
 tempfile = "3"

@@ -371,7 +371,7 @@ and UI tests on a simulator:
 
 ```bash
 cd apple/ios && ./build-rust.sh && xcodegen generate
-xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
   -destination 'platform=iOS Simulator,name=<an iPhone>' \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 ```

@@ -39,7 +39,7 @@ cd "$here"
 xcodegen generate --quiet
 TEST_RUNNER_LYNXRDP_TEST_RDP_PORT="$port" \
 TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
-    xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+    xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
         -destination "id=$device" -derivedDataPath build/dd \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
         -only-testing:LynxRDPUITests/ConnectToWindowsTests

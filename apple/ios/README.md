@@ -21,14 +21,19 @@ open LynxRDP.xcodeproj
 ```
 
 The Xcode project is generated, not checked in: change `project.yml`, not
-the project. The app target runs `build-rust.sh` as a build phase, building
+the project. The terminal view is SwiftTerm, a Swift package Xcode fetches;
+the first build asks to **Trust & Enable** its build plug-in, which writes
+SwiftTerm's version, from `git`, into a Swift file. Command-line builds pass
+`-skipPackagePluginValidation` for the same. SwiftTerm also compiles Metal
+shaders, so Xcode needs its Metal toolchain, a separate download: Xcode
+offers it, or `xcodebuild -downloadComponent MetalToolchain`. The app target runs `build-rust.sh` as a build phase, building
 the Rust to match the configuration (debug for Run, release for Archive),
 so after the first run Xcode keeps it up to date by itself.
 
 Tests, as CI's "iOS app" job runs them:
 
 ```sh
-xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
   -destination 'platform=iOS Simulator,name=<an iPhone>' \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 ```

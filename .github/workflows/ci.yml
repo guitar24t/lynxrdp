@@ -109,7 +109,10 @@ jobs:
       - name: SSH terminals and rterm
         env:
           LYNXRDP_REQUIRE_E2E: "1"
-        run: cargo test -p lynxrdp-rterm -p lynxrdp-term && cargo test -p lynxrdp-core --test terminal_remote
+        run: |
+          cargo test -p lynxrdp-rterm -p lynxrdp-term
+          cargo test -p lynxrdp-core --test terminal_remote
+          cargo test -p lynxrdp-mobile terminal::
       - name: Monitoring report fixture
         run: cargo test -p lynxrdp-server --test report_fixture
       - name: Doc tests
@@ -302,6 +305,12 @@ jobs:
           key: ios
       - name: Install XcodeGen
         run: brew install xcodegen
+      # SwiftTerm, the terminal view, compiles Metal shaders; Xcode ships
+      # the Metal toolchain as a separate download.
+      - name: Install the Metal toolchain
+        run: |
+          xcodebuild -showComponent MetalToolchain | grep -q 'Status: installed' ||
+            xcodebuild -downloadComponent MetalToolchain
       - name: Build the Rust core and the Swift bindings
         env:
           LYNXRDP_RUST_PROFILE: debug
@@ -324,7 +333,7 @@ jobs:
           sys.exit("no iPhone simulator")')
           # Signed ad hoc: no certificate or team, but the app gets the
           # Keychain, without which importing a key cannot be tested.
-          xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+          xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
             -destination "id=$device" -derivedDataPath build/dd \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 

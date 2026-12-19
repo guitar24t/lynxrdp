@@ -84,6 +84,11 @@ impl Drop for Sshd {
 
 impl Sshd {
     pub fn start() -> Result<Self, String> {
+        Self::start_with("")
+    }
+
+    /// One with `extra` added to its configuration: `SetEnv` lines, say.
+    pub fn start_with(extra: &str) -> Result<Self, String> {
         let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let sshd = find("sshd").ok_or("sshd is not installed")?;
         let keygen = find("ssh-keygen").ok_or("ssh-keygen is not installed")?;
@@ -114,7 +119,8 @@ impl Sshd {
                 "Port {port}\nListenAddress 127.0.0.1\nHostKey {host}\nPidFile {pid}\n\
                  AuthorizedKeysFile {authorized}\nPasswordAuthentication no\n\
                  KbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\n\
-                 AllowUsers {user}\nStrictModes no\nAllowTcpForwarding yes\nLogLevel ERROR\n",
+                 AllowUsers {user}\nStrictModes no\nAllowTcpForwarding yes\nLogLevel ERROR\n\
+                 {extra}",
                 host = d.join("host_ed25519").display(),
                 pid = d.join("sshd.pid").display(),
                 authorized = authorized.display(),
@@ -147,6 +153,11 @@ impl Sshd {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The one key it lets in, in OpenSSH's format.
+    pub fn private_key(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("id_ed25519")).expect("the key")
     }
 
     /// A target for this sshd with its one key, known_hosts in `home`.
