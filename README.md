@@ -420,6 +420,34 @@ the connection's settings. The password is asked for each time unless the
 connection is set to remember it, which keeps it in the system keychain. See
 [SECURITY.md](SECURITY.md).
 
+### Macs and other VNC servers
+
+The client connects to a Mac's Screen Sharing and to any VNC server: choose
+**VNC (Mac or other)** as the connection's kind, or on the command line:
+
+```sh
+lynxrdp --vnc rob@my-mac.local          # a Mac: its account and password
+lynxrdp --vnc pi.local::5901            # any VNC server: its VNC password
+lynxrdp --vnc rob@my-mac.local --through-ssh   # encrypted, over SSH
+```
+
+On a Mac, turn on **Screen Sharing** in Settings > General > Sharing and
+sign in with your account's name and password, as Apple's own Screen
+Sharing app does; the client sees the Mac and asks for both. Any other
+server asks only for its VNC password, if it has one. The port is 5900
+unless given (`host::port`, or `host:N` for display N).
+
+VNC is not encrypted. On a network you do not trust, use **Through SSH**:
+the connection then goes through SSH to the computer -- a Mac needs
+**Remote Login** on too -- with its host key checked, and on to its VNC
+port. See [SECURITY.md](SECURITY.md).
+
+A Mac's screen is shown at its own resolution, pixel for pixel, and shrunk
+to fit when it is bigger than the window; it does not change size with the
+window. A server that can resize -- TigerVNC and other Linux servers --
+follows the window instead. Clipboard text is shared both ways (plain ASCII
+to the server), and **Ctrl+Alt+Del** goes as its three keys.
+
 ## Managing running desktops
 
 Select a saved connection and choose **Connection > Running Desktops**.
@@ -686,6 +714,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | `crates/proto` | Wire protocol, framing, tile codec, copy detection, keysyms. Shared by both sides. |
 | `crates/core` | The protocol client and the way to the server (`connection.rs`, `tunnel.rs`), with no user interface: what the desktop client and the mobile apps share. |
 | `crates/mobile` | The mobile apps' core, exported to Swift with UniFFI: a remote desktop session, keys, and the key table for hardware keyboards. |
+| `crates/rdp`, `crates/vnc` | The Windows Remote Desktop and VNC clients, with no UI, and their test servers (`crates/rdp-testserver`, `crates/vnc-testserver`). |
 | `crates/ssh` | The built-in SSH client the client connects through: host key checks against `known_hosts`, authentication, `~/.ssh/config`, forwarding. No UI; shared with the mobile apps. |
 | `crates/filecopy` | Clipboard file offers whose contents are fetched only when something reads them: FUSE on Linux, `IDataObject` on Windows, a loopback WebDAV mount on macOS. Used by both sides. |
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |

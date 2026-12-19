@@ -187,6 +187,50 @@ is not supported.
   redirected; the device redirection channel is opened with no devices,
   because Windows only sends sound when it is present.
 
+## VNC
+
+The client can also connect to a VNC server (`crates/vnc`, on vnc-rs): a
+Mac's Screen Sharing, or any other. Unlike Remote Desktop, **VNC itself is
+not encrypted, and nothing in it proves which computer answered.** Two
+ways to reach one, chosen per connection:
+
+* **Directly**, over TCP to the server's port (5900 unless set): the
+  picture, every key typed and the clipboard cross the network in the
+  clear. Use it on a network you trust, or a VPN or similar that encrypts
+  it for you.
+* **Through SSH** ("Through SSH" in the connection, `--through-ssh`): the
+  VNC connection is a channel of an SSH connection to the computer, with
+  the host key checked as for a LynxRDP session, and goes on to the
+  server's port on the computer's own `127.0.0.1`. Encrypted end to end,
+  and the computer is the one whose key was trusted. A Mac needs Remote
+  Login on for this.
+
+Signing in:
+
+* **A Mac** (Apple's security type 30) takes the Mac account's name and
+  password, sent encrypted with AES-128 under a key agreed by
+  Diffie-Hellman. That keeps them from someone who only listens, but not
+  from someone in the middle -- directly, nothing proves the other end is
+  the Mac -- so off a trusted network, go through SSH.
+* **Any other server** takes a VNC password (type 2): the server sends a
+  challenge and the client answers it encrypted with DES keyed by the
+  password. Only the first eight characters count, and a listener who sees
+  the exchange can try passwords against it offline. Through SSH there is
+  nothing to see.
+* The client first connects only to see which of these the server offers --
+  it reads the greeting and the list, sends nothing of the user's, and hangs
+  up -- so it asks for exactly what is needed, and asks before the
+  connection that signs in. Servers that want something else (TLS, other
+  schemes) are refused with a message saying so.
+* The password, and a Mac's account, are kept in memory for the life of the
+  window and asked for again if refused, three times at most, as for
+  Remote Desktop. **Remembering it** is the same exception, with the same
+  rules: off unless chosen, in the system keychain only, under
+  `vnc://host:port` and the account.
+* **Clipboard text** is shared both ways if the connection allows it; only
+  plain ASCII is sent, since what the protocol carries (Latin-1) is not what
+  the library writes, and the user is told when something was replaced.
+
 ## Local users on the client
 
 The client opens local endpoints of its own while it is running, and the

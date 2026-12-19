@@ -77,6 +77,8 @@ pub enum Protocol {
     Lynx,
     /// A Windows computer's own Remote Desktop.
     Rdp,
+    /// A VNC server: a Mac's Screen Sharing, or any other.
+    Vnc,
 }
 
 impl Protocol {
@@ -150,6 +152,14 @@ pub struct Profile {
     /// Play the Windows computer's sound here.
     #[serde(default = "default_true")]
     pub sound: bool,
+    /// The VNC server's port. `None` is 5900.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vnc_port: Option<u16>,
+    /// Reach the VNC server through SSH to the host -- the SSH user, port,
+    /// identity and options above -- at the host's own `127.0.0.1`, rather
+    /// than over a connection of its own, which VNC does not encrypt.
+    #[serde(skip_serializing_if = "is_false")]
+    pub through_ssh: bool,
 }
 
 impl Profile {
@@ -169,6 +179,28 @@ impl Profile {
 
     pub fn is_rdp(&self) -> bool {
         self.protocol == Protocol::Rdp
+    }
+
+    pub fn is_vnc(&self) -> bool {
+        self.protocol == Protocol::Vnc
+    }
+
+    /// The VNC server, as its password is remembered: `vnc://host:port`,
+    /// the host as the connection names it, however it is reached.
+    pub fn vnc_endpoint(&self) -> String {
+        crate::connect::vnc_key(
+            &self.host,
+            self.vnc_port.unwrap_or(lynxrdp_vnc::DEFAULT_PORT),
+        )
+    }
+
+    /// Where a remembered password is kept: the computer, by its kind.
+    pub fn password_endpoint(&self) -> String {
+        if self.is_vnc() {
+            self.vnc_endpoint()
+        } else {
+            self.rdp_endpoint()
+        }
     }
 
     /// `host:port` of a Remote Desktop connection, as its certificate is
@@ -216,10 +248,14 @@ impl Profile {
         if self.host.starts_with('-') || self.user.starts_with('-') {
             return Some("The host and user must not start with '-'.".into());
         }
-        if self.is_rdp() {
+        if self.vnc_port == Some(0) {
+            return Some("Ports must be between 1 and 65535.".into());
+        }
+        if self.is_rdp() || (self.is_vnc() && !self.through_ssh) {
             // A Windows account can be an e-mail address, DOMAIN\user, or
-            // have spaces in it; it goes as an argument of its own.
-            if self.rdp_port == Some(0) {
+            // have spaces in it, and so can a Mac's full name; it goes as
+            // an argument of its own.
+            if self.rdp_port == Some(0) || self.vnc_port == Some(0) {
                 return Some("Ports must be between 1 and 65535.".into());
             }
             if let Some((w, h)) = self.size {
@@ -291,6 +327,9 @@ impl Profile {
         if self.is_rdp() {
             return self.rdp_args();
         }
+        if self.is_vnc() {
+            return self.vnc_args();
+        }
         let mut args = vec![self.destination()];
         if let Some(port) = self.ssh_port {
             args.push("--port".into());
@@ -330,6 +369,57 @@ impl Profile {
 }
 
 impl Profile {
+    /// The command line that starts a VNC session: `--vnc` and `host::port`,
+    /// with the account as an argument of its own, and through SSH the SSH
+    /// settings too.
+    fn vnc_args(&self) -> Vec<String> {
+        let port = self.vnc_port.unwrap_or(lynxrdp_vnc::DEFAULT_PORT);
+        let mut args = vec![
+            "--vnc".to_string(),
+            format!("{}::{port}", bracketed(self.host.trim())),
+        ];
+        if !self.user.trim().is_empty() {
+            args.push("--user".into());
+            args.push(self.user.trim().to_string());
+        }
+        if self.through_ssh {
+            args.push("--through-ssh".into());
+            if let Some(port) = self.ssh_port {
+                args.push("--port".into());
+                args.push(port.to_string());
+            }
+            if let Some(identity) = &self.identity {
+                args.push("--identity".into());
+                args.push(identity.display().to_string());
+            }
+            for option in &self.ssh_options {
+                args.push("--ssh-option".into());
+                args.push(option.clone());
+            }
+        }
+        if let Some((w, h)) = self.size {
+            args.push("--size".into());
+            args.push(format!("{w}x{h}"));
+        }
+        if let Some(scale) = self.scale {
+            args.push("--scale".into());
+            args.push(scale.to_string());
+        }
+        if self.fullscreen {
+            args.push("--fullscreen".into());
+        }
+        if !self.dynamic_resize {
+            args.push("--no-dynamic-resize".into());
+        }
+        if !self.clipboard {
+            args.push("--no-clipboard".into());
+        }
+        if self.remember_password {
+            args.push("--remember-password".into());
+        }
+        args
+    }
+
     /// The command line that starts a Remote Desktop session: `--rdp` and
     /// the computer, with the account as an argument of its own, since it
     /// may have an `@` or a space in it.
@@ -359,6 +449,15 @@ impl Profile {
             args.push("--remember-password".into());
         }
         args
+    }
+}
+
+/// An IPv6 address in brackets, so a port after it reads as one.
+fn bracketed(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
     }
 }
 
@@ -680,6 +779,68 @@ mod tests {
     }
 
     // ---- Profile ------------------------------------------------------
+
+    #[test]
+    fn a_vnc_connection_starts_with_vnc_and_its_settings() {
+        let mut p = Profile::new("mac");
+        p.protocol = Protocol::Vnc;
+        p.host = "mac.local".into();
+        p.user = "Robert Hilton".into();
+        p.remember_password = true;
+        assert_eq!(p.problem(), None, "a Mac's full name has a space");
+        assert_eq!(
+            p.args(),
+            [
+                "--vnc",
+                "mac.local::5900",
+                "--user",
+                "Robert Hilton",
+                "--remember-password"
+            ]
+        );
+        assert_eq!(p.vnc_endpoint(), "vnc://mac.local:5900");
+
+        p.user = "rob".into();
+        p.vnc_port = Some(5901);
+        p.through_ssh = true;
+        p.ssh_port = Some(2222);
+        p.ssh_options = vec!["ProxyJump=bastion".into()];
+        p.remember_password = false;
+        assert_eq!(
+            p.args(),
+            [
+                "--vnc",
+                "mac.local::5901",
+                "--user",
+                "rob",
+                "--through-ssh",
+                "--port",
+                "2222",
+                "--ssh-option",
+                "ProxyJump=bastion"
+            ]
+        );
+        p.host = "fe80::1".into();
+        assert_eq!(p.args()[1], "[fe80::1]::5901");
+
+        p.vnc_port = Some(0);
+        assert!(p.problem().is_some());
+    }
+
+    #[test]
+    fn a_vnc_connection_is_kept_and_read_back() {
+        let mut p = Profile::new("pi");
+        p.protocol = Protocol::Vnc;
+        p.host = "pi.local".into();
+        p.through_ssh = true;
+        p.vnc_port = Some(5901);
+        let store = Profiles {
+            items: vec![p.clone()],
+        };
+        let text = store.to_toml();
+        assert!(text.contains("protocol = \"vnc\""), "{text}");
+        assert_eq!(Profiles::from_toml(&text).unwrap().items, [p]);
+    }
 
     #[test]
     fn a_new_profile_has_the_conveniences_switched_on() {

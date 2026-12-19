@@ -234,6 +234,56 @@ impl lynxrdp_rdp::Questions for RdpQuestions {
     }
 }
 
+/// A VNC server's questions: its password, and for a Mac the account,
+/// asked through the same prompter as RdpQuestions. Whether to remember the
+/// password is the saved connection's setting, as for Remote Desktop.
+pub struct VncQuestions {
+    prompter: Arc<dyn Prompter>,
+    remember: bool,
+}
+
+impl VncQuestions {
+    pub fn new(prompter: Arc<dyn Prompter>, remember: bool) -> Self {
+        Self { prompter, remember }
+    }
+}
+
+impl lynxrdp_vnc::Questions for VncQuestions {
+    fn password(
+        &self,
+        endpoint: &str,
+        account: Option<&str>,
+        retry: bool,
+    ) -> Option<lynxrdp_vnc::PasswordQuestionAnswer> {
+        let account = match account.map(str::trim) {
+            Some("") => {
+                let typed = self.prompter.secret(
+                    &format!("Your account name on the Mac at {endpoint}:"),
+                    true,
+                )?;
+                Some(typed.trim().to_string())
+            }
+            other => other.map(str::to_string),
+        };
+        let prompt = match (&account, retry) {
+            (Some(account), false) => format!("Password for {account} on the Mac at {endpoint}:"),
+            (Some(account), true) => format!(
+                "The Mac refused that account or password. Password for {account} at {endpoint}:"
+            ),
+            (None, false) => format!("VNC password for {endpoint}:"),
+            (None, true) => format!("That VNC password was refused. VNC password for {endpoint}:"),
+        };
+        let password = self.prompter.secret(&prompt, false)?;
+        Some(lynxrdp_vnc::PasswordQuestionAnswer {
+            account,
+            answer: lynxrdp_vnc::PasswordAnswer {
+                password,
+                remember: self.remember,
+            },
+        })
+    }
+}
+
 /// The certificate question, in words a person can act on: what the
 /// certificate is, and where on the computer to check it.
 pub fn certificate_question(d: &lynxrdp_rdp::CertificateDetails) -> String {

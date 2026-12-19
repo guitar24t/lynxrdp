@@ -1,7 +1,8 @@
-//! Windows passwords the user chose to remember, in the system keychain.
+//! Windows and VNC passwords the user chose to remember, in the system
+//! keychain.
 //!
 //! The one exception to "no password is ever stored": a saved Remote Desktop
-//! connection can be set to remember its Windows password, off unless the
+//! or VNC connection can be set to remember its password, off unless the
 //! user turns it on. It is kept by the operating system's own store -- the
 //! macOS Keychain, Windows Credential Manager, the Secret Service on Linux --
 //! and never in a file of ours. Without a store (a Linux desktop with no

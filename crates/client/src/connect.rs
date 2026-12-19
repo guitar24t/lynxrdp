@@ -1,10 +1,11 @@
-//! Starting a Remote Desktop session, from a saved connection or the
-//! command line.
+//! Starting a Remote Desktop or VNC session, from a saved connection or
+//! the command line.
 
 use std::sync::Arc;
 
 use lynxrdp_core::remote::{Dialer, Remote};
 use lynxrdp_rdp::RdpTarget;
+use lynxrdp_vnc::VncTarget;
 
 /// The dialer for a Windows computer: with the remembered password, if the
 /// user chose to keep one and the keychain has it, so connecting asks for
@@ -21,6 +22,70 @@ pub fn rdp_dialer(mut target: RdpTarget, remember: bool) -> Dialer {
     Dialer::Rdp {
         target: Box::new(target),
         questions,
+    }
+}
+
+/// A VNC server to connect to: `host` and `port` directly, or with `ssh`,
+/// through SSH to the host and on to `port` on its own `127.0.0.1`.
+pub fn vnc_target(
+    host: &str,
+    port: u16,
+    account: &str,
+    ssh: Option<crate::tunnel::TunnelConfig>,
+) -> anyhow::Result<VncTarget> {
+    let mut target = match ssh {
+        None => VncTarget::new(host.trim()),
+        Some(config) => {
+            let mut target = VncTarget::new("127.0.0.1");
+            target.via = lynxrdp_vnc::Via::Ssh {
+                target: Box::new(config.target()?),
+                prompter: Arc::clone(&config.prompter),
+            };
+            // The SSH connection is made within it, host key and all.
+            target.timeout = std::time::Duration::from_secs(60);
+            target
+        }
+    };
+    target.port = port;
+    target.account = account.trim().to_string();
+    Ok(target)
+}
+
+/// Where a VNC server's remembered password is kept: `vnc://host:port`, by
+/// the host as the user named it, however it is reached.
+pub fn vnc_key(host: &str, port: u16) -> String {
+    format!("vnc://{}", lynxrdp_vnc::endpoint(host.trim(), port))
+}
+
+/// How to reach a VNC server: with the password remembered for its account
+/// (a Mac's; none for any other server) if the user asked for that, and
+/// otherwise asked for in a window or on the terminal.
+pub fn vnc_dialer(mut target: VncTarget, remember: bool, key: &str) -> Dialer {
+    if remember && target.password.is_none() {
+        target.password = crate::credentials::saved_password(target.account.trim(), key);
+    }
+    let questions = Arc::new(crate::prompt::VncQuestions::new(
+        crate::prompt::prompter(),
+        remember,
+    ));
+    Dialer::Vnc {
+        target: Box::new(target),
+        questions,
+    }
+}
+
+/// After a VNC session signs in: keep its password in the keychain if the
+/// user asked, under `key` (`vnc://host:port`) and the account as the
+/// connection names it, which is how [`vnc_dialer`] finds it.
+pub fn remember_vnc_password(remote: &Remote, remember: bool, account: &str, key: &str) {
+    if !remember {
+        return;
+    }
+    if let Some(client) = remote.vnc_client() {
+        let (_, password) = client.credentials();
+        if let Err(e) = crate::credentials::save_password(account.trim(), key, password) {
+            log::warn!("{e:#}");
+        }
     }
 }
 

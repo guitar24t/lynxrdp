@@ -7,7 +7,10 @@
 //! neighbour duplicates whole pixels and invents none, so text is still
 //! exactly what the server drew; nothing here ever resamples. When the window
 //! is resized the remote screen is asked to follow (debounced), at the size
-//! that divides by the magnification. The pointer is drawn locally from the
+//! that divides by the magnification. The one exception is a screen that
+//! cannot follow the window -- a Mac's, over VNC -- and is bigger than it:
+//! that is shrunk to fit, averaging, since the alternative is not seeing all
+//! of it (see [`View`]). The pointer is drawn locally from the
 //! cursor images the server sends, which makes it feel instantaneous even
 //! on slow links.
 //!
@@ -148,6 +151,80 @@ pub struct AppOptions {
     /// a 2x display show a 96-DPI remote desktop at the size it would be on a
     /// 1x one instead of half of it.
     pub scale: Option<u8>,
+    /// Shrink the remote screen to fit the window when it cannot follow the
+    /// window and is bigger than it: a VNC server's, a Mac's above all.
+    pub fit: bool,
+}
+
+/// How the remote screen is laid on the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum View {
+    /// Magnified a whole number of times, as every session is, unless...
+    Whole(u32),
+    /// Shrunk by this ratio, under 1: a screen that cannot follow the
+    /// window, bigger than it, in a session that asked to fit.
+    Shrunk(f64),
+}
+
+impl View {
+    /// How a remote screen of `remote` pixels is shown in a window of
+    /// `window` pixels at `scale` magnification, when it may be fitted.
+    pub fn fitting(remote: (u32, u32), window: (u32, u32), scale: u32) -> Self {
+        let scale = scale.max(1);
+        let (w, h) = remote;
+        if w == 0 || h == 0 || (w * scale <= window.0 && h * scale <= window.1) {
+            return Self::Whole(scale);
+        }
+        let ratio = (f64::from(window.0) / f64::from(w)).min(f64::from(window.1) / f64::from(h));
+        if ratio >= 1.0 {
+            // It fits at a smaller whole magnification: sharp still.
+            Self::Whole(ratio.floor() as u32)
+        } else if ratio > 0.0 {
+            Self::Shrunk(ratio)
+        } else {
+            Self::Whole(1)
+        }
+    }
+
+    /// A remote point in window pixels.
+    pub fn to_window(self, x: u32, y: u32) -> (u32, u32) {
+        match self {
+            Self::Whole(s) => (x.saturating_mul(s), y.saturating_mul(s)),
+            Self::Shrunk(r) => ((f64::from(x) * r) as u32, (f64::from(y) * r) as u32),
+        }
+    }
+
+    /// A window point in remote pixels, unclamped.
+    pub fn to_remote(self, x: f64, y: f64) -> (f64, f64) {
+        match self {
+            Self::Whole(s) => (x / f64::from(s), y / f64::from(s)),
+            Self::Shrunk(r) => (x / r, y / r),
+        }
+    }
+
+    /// A remote rectangle in window pixels: every window pixel any of it
+    /// lands on.
+    pub fn window_rect(self, rect: Rect) -> Rect {
+        match self {
+            Self::Whole(s) => scale_rect(rect, s),
+            Self::Shrunk(r) => {
+                let x0 = (f64::from(rect.x) * r).floor() as u32;
+                let y0 = (f64::from(rect.y) * r).floor() as u32;
+                let x1 = (f64::from(rect.right()) * r).ceil() as u32;
+                let y1 = (f64::from(rect.bottom()) * r).ceil() as u32;
+                Rect::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+            }
+        }
+    }
+
+    /// How many times the pointer's image is magnified. A shrunk screen's
+    /// pointer is shown at its own size, so it stays findable.
+    pub fn cursor_scale(self) -> u32 {
+        match self {
+            Self::Whole(s) => s,
+            Self::Shrunk(_) => 1,
+        }
+    }
 }
 
 /// What a session window needs in order to come back after the link drops.
@@ -663,6 +740,18 @@ impl App {
         self.opts.dynamic_resize && self.client.info().features & features::RESIZE != 0
     }
 
+    /// How the remote screen is laid on the window now.
+    fn view(&self) -> View {
+        if !self.opts.fit || self.automatic_resize() {
+            return View::Whole(self.scale);
+        }
+        let Some(g) = &self.gfx else {
+            return View::Whole(self.scale);
+        };
+        let size = g.window.inner_size();
+        View::fitting(self.client.size(), (size.width, size.height), self.scale)
+    }
+
     fn init_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         let (w, h) = self.client.size();
         let monitor = event_loop
@@ -686,6 +775,10 @@ impl App {
             // at the display's own resolution, so the window is sized for the
             // monitor rather than for the size the session started at.
             resize::rdp_window_size(monitor.as_ref().map(|m| m.size()))
+        } else if self.opts.fit && !self.automatic_resize() {
+            // A screen that stays its own size: the window is that size, or
+            // as much of the monitor as fits it, the screen shrunk to match.
+            resize::fit_window_size((w, h), self.scale, monitor.as_ref().map(|m| m.size()))
         } else {
             resize::initial_window_size(
                 (w, h),
@@ -851,6 +944,7 @@ impl App {
         let Some(size) = self.gfx.as_ref().map(|g| g.window.inner_size()) else {
             return Ok(());
         };
+        let view = self.view();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return Ok(());
         };
@@ -870,7 +964,8 @@ impl App {
             &self.cursor,
         ) {
             (true, Some(cur)) => self.pointer.map(|(px, py)| {
-                cursor_bounds_scaled(cur, px * self.scale, py * self.scale, self.scale)
+                let (wx, wy) = view.to_window(px, py);
+                cursor_bounds_scaled(cur, wx, wy, view.cursor_scale())
             }),
             _ => None,
         };
@@ -955,15 +1050,20 @@ impl App {
         // its own thread, and waits meanwhile.
         let framebuffer = self.client.framebuffer();
         for r in &regions {
-            blit_rect_scaled(
-                &mut buf,
-                size.width,
-                size.height,
-                &framebuffer,
-                *r,
-                self.scale,
-                &mut self.row,
-            );
+            match view {
+                View::Whole(scale) => blit_rect_scaled(
+                    &mut buf,
+                    size.width,
+                    size.height,
+                    &framebuffer,
+                    *r,
+                    scale,
+                    &mut self.row,
+                ),
+                View::Shrunk(ratio) => {
+                    blit_rect_shrunk(&mut buf, size.width, size.height, &framebuffer, *r, ratio)
+                }
+            }
             // Per region rather than over the window, so this stays correct
             // whatever the damage list turns out to be: every pixel painted
             // this frame is dimmed exactly once, immediately after the blit
@@ -995,14 +1095,15 @@ impl App {
         let actions = gfx.gui.paint(gui_frame, &mut buf, size.width, size.height);
         if cursor_now.is_some() {
             if let (Some(cur), Some((px, py))) = (&self.cursor, self.pointer) {
+                let (wx, wy) = view.to_window(px, py);
                 draw_cursor_scaled(
                     &mut buf,
                     size.width,
                     size.height,
                     cur,
-                    px * self.scale,
-                    py * self.scale,
-                    self.scale,
+                    wx,
+                    wy,
+                    view.cursor_scale(),
                 );
             }
         }
@@ -1175,7 +1276,7 @@ impl App {
                         // Into window pixels here, once, at the boundary: from
                         // this point on every rectangle in this file is in the
                         // coordinates the window is presented in.
-                        let dirty = scale_rect(dirty, self.scale);
+                        let dirty = self.view().window_rect(dirty);
                         self.dirty = Some(self.dirty.map(|d| d.union(&dirty)).unwrap_or(dirty));
                         self.request_redraw();
                     }
@@ -1283,7 +1384,13 @@ impl App {
         if g.window.fullscreen().is_some() {
             return;
         }
-        let want = (width * self.scale, height * self.scale);
+        let want = if self.opts.fit {
+            let monitor = g.window.current_monitor().map(|m| m.size());
+            let size = resize::fit_window_size((width, height), self.scale, monitor);
+            (size.width, size.height)
+        } else {
+            (width * self.scale, height * self.scale)
+        };
         let cur = g.window.inner_size();
         if (cur.width, cur.height) != want {
             let _ = g
@@ -1886,8 +1993,7 @@ impl App {
             .and_then(|g| crate::filedrop::position(&g.window))
             .and_then(|p| {
                 let (w, h) = self.client.size();
-                let x = p.x / f64::from(self.scale);
-                let y = p.y / f64::from(self.scale);
+                let (x, y) = self.view().to_remote(p.x, p.y);
                 (x >= 0.0 && y >= 0.0 && x < f64::from(w) && y < f64::from(h))
                     .then_some((x as u32, y as u32))
             });
@@ -2622,9 +2728,9 @@ impl App {
         // `CursorPosition`, and what has to be clamped to the remote screen.
         // Window pixels are re-derived where it is drawn.
         let (w, h) = self.client.size();
-        let s = f64::from(self.scale);
-        let x = (pos.x.max(0.0) / s).min(f64::from(w.saturating_sub(1))) as u32;
-        let y = (pos.y.max(0.0) / s).min(f64::from(h.saturating_sub(1))) as u32;
+        let (x, y) = self.view().to_remote(pos.x.max(0.0), pos.y.max(0.0));
+        let x = x.min(f64::from(w.saturating_sub(1))) as u32;
+        let y = y.min(f64::from(h.saturating_sub(1))) as u32;
         if resync || self.pointer != Some((x, y)) {
             self.pointer = Some((x, y));
             self.send(&Message::PointerMotion {
@@ -3686,6 +3792,62 @@ pub fn blit_rect_scaled(
     }
 }
 
+/// Paint one rectangle of the window from the framebuffer shrunk by
+/// `ratio` (under 1), each window pixel the average of the remote pixels it
+/// covers.
+///
+/// `rect` is in window pixels, as for [`blit_rect_scaled`], and the padding
+/// is the same: black wherever the window reaches past the shrunk screen.
+/// The one place this client resamples, and only for a screen that cannot
+/// be asked to fit the window and would otherwise not all be seen.
+pub fn blit_rect_shrunk(
+    dst: &mut [u32],
+    dst_w: u32,
+    dst_h: u32,
+    fb: &Framebuffer,
+    rect: Rect,
+    ratio: f64,
+) {
+    // A ratio that is not positive (NaN included) shrinks to nothing.
+    if dst.len() < (dst_w as usize) * (dst_h as usize) || ratio.is_nan() || ratio <= 0.0 {
+        return;
+    }
+    let r = rect.intersect(&Rect::new(0, 0, dst_w, dst_h));
+    if r.is_empty() {
+        return;
+    }
+    // The remote pixels window pixel `x` covers: [from, to), at least one.
+    let span = |x: u32, limit: u32| {
+        let from = ((f64::from(x) / ratio) as u32).min(limit);
+        let to = ((f64::from(x + 1) / ratio) as u32).clamp(from + 1, limit.max(from + 1));
+        (from, to)
+    };
+    let (fw, fh) = (fb.width(), fb.height());
+    for y in r.y..r.bottom() {
+        let start = (y as usize) * (dst_w as usize);
+        let (sy0, sy1) = span(y, fh);
+        for x in r.x..r.right() {
+            let (sx0, sx1) = span(x, fw);
+            let value = if sy0 >= fh || sx0 >= fw {
+                0
+            } else {
+                let (sx1, sy1) = (sx1.min(fw), sy1.min(fh));
+                let (mut red, mut green, mut blue, mut n) = (0u32, 0u32, 0u32, 0u32);
+                for sy in sy0..sy1 {
+                    for &p in fb.row(sy, sx0, sx1 - sx0) {
+                        red += (p >> 16) & 0xff;
+                        green += (p >> 8) & 0xff;
+                        blue += p & 0xff;
+                        n += 1;
+                    }
+                }
+                ((red / n) << 16) | ((green / n) << 8) | (blue / n)
+            };
+            dst[start + x as usize] = value;
+        }
+    }
+}
+
 /// Alpha-blend a premultiplied ARGB cursor onto the buffer, 1:1.
 pub fn draw_cursor(dst: &mut [u32], dst_w: u32, dst_h: u32, cur: &CursorImage, px: u32, py: u32) {
     draw_cursor_scaled(dst, dst_w, dst_h, cur, px, py, 1);
@@ -4001,6 +4163,45 @@ mod tests {
         let mut small = vec![0u32; 2];
         blit(&mut small, 2, 1, &fb);
         assert_eq!(small, vec![0x123456, 0x123456]);
+    }
+
+    #[test]
+    fn a_fixed_screen_is_magnified_while_it_fits_and_shrunk_when_it_does_not() {
+        // A Mac's 2880x1800 in a window of half that: shrunk by half.
+        let view = View::fitting((2880, 1800), (1440, 900), 1);
+        assert_eq!(view, View::Shrunk(0.5));
+        assert_eq!(view.to_window(2000, 1000), (1000, 500));
+        assert_eq!(view.to_remote(1000.0, 500.0), (2000.0, 1000.0));
+        assert_eq!(
+            view.window_rect(Rect::new(3, 3, 3, 3)),
+            Rect::new(1, 1, 2, 2),
+            "every window pixel any of it lands on"
+        );
+        assert_eq!(view.cursor_scale(), 1);
+        // One that fits stays as it was magnified...
+        assert_eq!(View::fitting((800, 600), (1920, 1200), 2), View::Whole(2));
+        // ...and one that fits only at a smaller magnification takes that.
+        assert_eq!(View::fitting((800, 600), (1700, 1300), 3), View::Whole(2));
+        assert_eq!(View::fitting((0, 0), (100, 100), 2), View::Whole(2));
+    }
+
+    #[test]
+    fn a_shrunk_screen_averages_what_each_window_pixel_covers() {
+        let mut fb = Framebuffer::new(4, 2);
+        // Columns: black, white, red, red.
+        for y in 0..2 {
+            fb.set(0, y, 0x000000);
+            fb.set(1, y, 0xffffff);
+            fb.set(2, y, 0xc81e1e);
+            fb.set(3, y, 0xc81e1e);
+        }
+        let mut dst = vec![0xdead_beefu32; 3 * 2];
+        blit_rect_shrunk(&mut dst, 3, 2, &fb, Rect::new(0, 0, 3, 2), 0.5);
+        assert_eq!(dst[0], 0x7f7f7f, "black and white, averaged");
+        assert_eq!(dst[1], 0xc81e1e);
+        assert_eq!(dst[2], 0, "past the shrunk screen: black, as blit pads");
+        assert_eq!(dst[3], 0, "the second row is past it too");
+        assert_eq!(dst[5], 0);
     }
 
     #[test]
@@ -4852,6 +5053,7 @@ mod tests {
                 // reading or writing the one the developer is using.
                 clipboard: false,
                 scale: Some(1),
+                fit: false,
             },
             Session {
                 dialer: endpoint.map(|endpoint| Dialer::Lynx {

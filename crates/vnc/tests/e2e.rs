@@ -443,6 +443,10 @@ fn the_pointers_shape_arrives() {
     let mut client =
         VncClient::connect(fixture.target(), Answers::new(&[]), None).expect("connect");
     wait_for_pattern(&mut client, Duration::from_secs(20)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while client.cursor().is_none() && Instant::now() < deadline {
+        client.poll_event(Duration::from_millis(100));
+    }
     let cursor = client.cursor().expect("a pointer").clone();
     let side = lynxrdp_vnc_testserver::CURSOR_SIZE;
     let (hx, hy) = lynxrdp_vnc_testserver::CURSOR_HOTSPOT;

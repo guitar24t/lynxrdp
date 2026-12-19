@@ -375,6 +375,34 @@ about a certificate -- and returns once the desktop is up:
 `crates/rdp-testserver` is IronRDP's own server streaming a test pattern and
 a tone, ported from WRHS; it is a test fixture, never shipped.
 
+## VNC
+
+`crates/vnc` (`lynxrdp-vnc`) is a VNC client on vnc-rs, with no user
+interface, like the RDP one. `VncClient::connect` runs on a thread of its
+own with a single-threaded tokio runtime, making the SSH connection first
+when the server is reached through SSH (`Session::forward_stream` gives a
+channel as a tokio stream, pumped by the SSH connection's runtime):
+
+* A first connection reads the greeting and the security types and hangs
+  up: a Mac (type 30, behind Apple's `RFB 003.889`) is asked for its
+  account and password, any other server for its VNC password only if it
+  wants one. The connection that signs in then has nothing to wait for but
+  the server, and is bounded by the timeout throughout.
+* The session asks for incremental updates on a 25 ms clock -- vnc-rs asks
+  only for the first -- and copies each rectangle (Raw, CopyRect, ZRLE,
+  TRLE, Tight with its JPEG decoded by zune-jpeg) into the shared
+  `Framebuffer`, as the RDP session does.
+* Keys go as keysyms, as a LynxRDP session's do. A server that says it
+  resizes (ExtendedDesktopSize) follows the window; one that does not, such
+  as a Mac, keeps its size, and the window shows it pixel for pixel or,
+  when it is bigger, shrunk to fit (`View` and `blit_rect_shrunk` in
+  `app.rs`: the one place the client resamples). Connecting waits for the
+  first picture, briefly, so which it is is known before the window opens.
+
+`crates/vnc-testserver` is LynxRDP's own RFB server, since no open one
+serves a Mac's sign-in: the three sign-ins, Raw, ZRLE and Tight's JPEG, a
+rich cursor, and fixed or resizable. A test fixture, never shipped.
+
 ## Mobile apps
 
 The iOS app (and the Android one to come) is a view over `crates/mobile`, a
@@ -455,6 +483,13 @@ scheme need not be a flag day.
   `crates/rdp/tests/windows.rs` runs in CI's `windows-rdp` job against the
   runner's own Remote Desktop: NLA sign-in, a drawn desktop, an active
   `rdp-tcp` session, and a resize.
+* `crates/vnc/tests/e2e.rs` runs the VNC client against
+  `crates/vnc-testserver`: a Mac's sign-in, VNC passwords and none, refused
+  passwords, each encoding, keys, pointer and wheel, clipboard both ways,
+  the cursor and resizing; `ssh.rs` runs a session through a private sshd,
+  `xvnc.rs` against TigerVNC's Xvnc in CI, and `mac.rs` -- in CI's
+  `mac-vnc` job, if the runner allows Screen Sharing, or by hand -- against
+  a real Mac's.
 * CI builds the client on Windows, macOS (Apple Silicon) and Linux
   (x86_64, aarch64), builds the `.deb`/`.rpm`, installs the `.deb` and
   checks the service starts.

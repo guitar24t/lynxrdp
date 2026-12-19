@@ -26,6 +26,7 @@ lynxrdp-core = { path = "../core" }
 # The built-in SSH client: prompt.rs implements its Prompter.
 lynxrdp-ssh = { path = "../ssh" }
 lynxrdp-rdp = { path = "../rdp" }
+lynxrdp-vnc = { path = "../vnc" }
 # Remembered Windows passwords, in the system's own keychain: Keychain,
 # Credential Manager, or the Secret Service (over zbus, so no libdbus).
 keyring = "4"

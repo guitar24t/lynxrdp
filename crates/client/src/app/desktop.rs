@@ -193,7 +193,23 @@ fn connect_profile(
     endpoint: Endpoint,
     proxy: &EventLoopProxy<Wake>,
 ) -> Result<Connected> {
-    let mut dialer = if profile.is_rdp() {
+    let mut dialer = if profile.is_vnc() {
+        let port = profile.vnc_port.unwrap_or(lynxrdp_vnc::DEFAULT_PORT);
+        let ssh = profile.through_ssh.then(|| crate::tunnel::TunnelConfig {
+            destination: profile.destination(),
+            ssh_port: profile.ssh_port,
+            identity: profile.identity.clone(),
+            options: profile.ssh_options.clone(),
+            remote: crate::tunnel::RemoteTarget::Port(port),
+            prompter: crate::prompt::prompter(),
+        });
+        let mut target = crate::connect::vnc_target(&profile.host, port, &profile.user, ssh)?;
+        if let Some((w, h)) = profile.size {
+            (target.width, target.height) = (w.into(), h.into());
+        }
+        target.clipboard = profile.clipboard;
+        crate::connect::vnc_dialer(target, profile.remember_password, &profile.vnc_endpoint())
+    } else if profile.is_rdp() {
         let mut target =
             lynxrdp_rdp::RdpTarget::new(profile.host.trim(), crate::connect::pins_path()?);
         target.port = profile.rdp_port.unwrap_or(lynxrdp_rdp::DEFAULT_PORT);
@@ -218,6 +234,13 @@ fn connect_profile(
     *slot.lock().unwrap() = Some(proxy.clone());
     let remote = dialer.dial(Some(super::shared_waker_for(&slot)))?;
     crate::connect::remember_password(&remote, profile.remember_password, &profile.user);
+    crate::connect::remember_vnc_password(
+        &remote,
+        profile.remember_password,
+        &profile.user,
+        &profile.vnc_endpoint(),
+    );
+    let mac = remote.vnc_client().is_some_and(|c| c.is_mac());
     Ok((
         remote,
         AppOptions {
@@ -226,12 +249,16 @@ fn connect_profile(
             dynamic_resize: profile.dynamic_resize,
             clipboard: profile.clipboard,
             // A Windows desktop is drawn at the display's own resolution,
-            // with Windows scaling it, rather than magnified.
-            scale: if profile.is_rdp() {
+            // with Windows scaling it, and a Mac's screen comes at its own
+            // pixels: neither is magnified.
+            scale: if profile.is_rdp() || mac {
                 Some(1)
             } else {
                 profile.scale
             },
+            // A screen that cannot follow the window, and is bigger than it,
+            // is shrunk to fit it.
+            fit: profile.is_vnc(),
         },
         Session {
             dialer: Some(dialer),
