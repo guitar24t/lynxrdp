@@ -55,6 +55,14 @@ final class ConnectToWindowsTests: XCTestCase {
         sleep(3)
         save("2-portrait", shots)
 
+        // The pointer: the server's is a green square of 64 pixels, the size
+        // Windows sends at 200%, which this phone's desktop is at. Undoing
+        // that, it is drawn as 32 points, the size the Mac shows it -- not
+        // as 64, a point for each pixel, twice the size it should be.
+        let expected = 32 * UIScreen.main.scale
+        let width = CGFloat(Self.greenWidth(XCUIScreen.main.screenshot()))
+        XCTAssertEqual(width, expected, accuracy: 4, "the pointer is \(width) pixels across")
+
         // The desktop follows the screen round.
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(4)
@@ -71,6 +79,33 @@ final class ConnectToWindowsTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "\(field) exists")
         field.tap()
         field.typeText(text)
+    }
+
+    /// How many pixels across the screen's pure green is: the pointer.
+    private static func greenWidth(_ shot: XCUIScreenshot) -> Int {
+        guard let image = shot.image.cgImage else { return 0 }
+        let (w, h) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return 0 }
+        var (left, right) = (w, -1)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                if pixels[i] < 100 && pixels[i + 1] > 180 && pixels[i + 2] < 100 {
+                    left = min(left, x)
+                    right = max(right, x)
+                }
+            }
+        }
+        return right < left ? 0 : right - left + 1
     }
 
     private func save(_ name: String, _ dir: String?) {

@@ -15,6 +15,9 @@
 //! - Clipboard: text the client copies is reported; text set with
 //!   [`Server::copy`] is offered to the client as a copy on the server.
 //! - Input: every key, character and pointer event is reported.
+//! - Pointer: a solid green 64x64 square, hot spot at its top left, which is
+//!   the size of Windows' pointers at 200%, so a client's drawing of it can
+//!   be measured.
 //!
 //! Not part of any release: it exists for `crates/rdp/tests` and for the iOS
 //! app's tests (`apple/ios/test-rdp-server.sh`).
@@ -40,8 +43,9 @@ use ironrdp_rdpsnd::server::{
 use ironrdp_server::{
     BitmapUpdate, CliprdrServerFactory, Credentials, DisplayContext, DisplayUpdate,
     EgfxServerMessage, GfxContext, GfxServerFactory, GfxServerHandle, KeyboardEvent, MouseEvent,
-    PixelFormat, RdpServer, RdpServerDisplay, RdpServerDisplayUpdates, RdpServerInputHandler,
-    ServerEvent, ServerEventSender, ServerResult, SoundServerFactory, TlsIdentityCtx,
+    PixelFormat, RGBAPointer, RdpServer, RdpServerDisplay, RdpServerDisplayUpdates,
+    RdpServerInputHandler, ServerEvent, ServerEventSender, ServerResult, SoundServerFactory,
+    TlsIdentityCtx,
 };
 use ironrdp_svc::ChannelFlags;
 use tokio::sync::mpsc::UnboundedSender;
@@ -490,6 +494,7 @@ impl RdpServerDisplay for Display {
             encoder: None,
             encoded: Vec::new(),
             sent: 0,
+            pointer_sent: false,
         }))
     }
 }
@@ -511,6 +516,26 @@ struct Updates {
     encoded: Vec<Vec<u8>>,
     /// H.264 pictures sent.
     sent: u64,
+    /// Whether the pointer's shape has been sent, which is done first.
+    pointer_sent: bool,
+}
+
+/// The pointer's side: Windows' pointers are 32 pixels at 100% and grow
+/// with its scaling, so this is one at 200%.
+pub const POINTER_SIZE: u16 = 64;
+
+/// The pointer: [`POINTER_SIZE`] square, solid green (a colour the pattern
+/// never has), its hot spot at the top left.
+fn pointer() -> RGBAPointer {
+    let pixels = usize::from(POINTER_SIZE) * usize::from(POINTER_SIZE);
+    RGBAPointer {
+        cache_index: 0,
+        width: POINTER_SIZE,
+        height: POINTER_SIZE,
+        hot_x: 0,
+        hot_y: 0,
+        data: [0u8, 255, 0, 255].repeat(pixels),
+    }
 }
 
 /// Pictures in the H.264 loop: two seconds at 30 per second, starting with a
@@ -610,6 +635,10 @@ impl Updates {
 #[async_trait::async_trait]
 impl RdpServerDisplayUpdates for Updates {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
+        if !self.pointer_sent {
+            self.pointer_sent = true;
+            return Ok(Some(DisplayUpdate::RGBAPointer(pointer())));
+        }
         loop {
             sleep_until(self.next_frame).await;
             self.next_frame = (self.next_frame + Duration::from_millis(self.picture.frame_ms))

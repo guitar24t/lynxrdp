@@ -24,7 +24,20 @@ final class Renderer: @unchecked Sendable {
     private var desktop: MTLTexture?
     private var pointer: MTLTexture?
     private var hotspot = SIMD2<Float>(0, 0)
+    /// The desktop's scaling, in percent: see `pointerPointsPerPixel`.
+    private var desktopScale: UInt32 = 100
     private var dirty = true
+
+    /// How many points one of the pointer's pixels is drawn as. At its own
+    /// size, which is what it is drawn at while the desktop is zoomed out,
+    /// so it stays findable: one point per pixel for a desktop at 100%, as
+    /// a LynxRDP desktop is, and for Windows its scaling undone -- at 200%
+    /// Windows sends 64-pixel pointers for its 32-unit arrow, which are 32
+    /// points, the size the Mac shows them. Zoomed in past that, the
+    /// pointer is magnified with the desktop.
+    static func pointerPointsPerPixel(zoom: CGFloat, desktopScale: UInt32) -> Float {
+        max(100 / Float(max(desktopScale, 1)), Float(zoom))
+    }
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -94,6 +107,15 @@ final class Renderer: @unchecked Sendable {
         dirty = true
     }
 
+    /// The desktop's scaling, in percent, which the pointer is drawn to
+    /// suit: Windows' for a Windows desktop, 100 otherwise.
+    func setDesktopScale(_ percent: UInt32) {
+        lock.lock()
+        desktopScale = percent
+        dirty = true
+        lock.unlock()
+    }
+
     /// A new pointer image; `nil` (or an empty one) hides it.
     func setPointer(_ cursor: Cursor?) {
         var texture: MTLTexture?
@@ -132,6 +154,7 @@ final class Renderer: @unchecked Sendable {
         let desktop = self.desktop
         let pointer = self.pointer
         let hotspot = self.hotspot
+        let desktopScale = self.desktopScale
         lock.unlock()
         guard needed, let drawable = layer.nextDrawable(),
               let buffer = queue.makeCommandBuffer() else { return }
@@ -158,9 +181,7 @@ final class Renderer: @unchecked Sendable {
         }
         if let pointer, let at = pointerAt {
             let p = viewport.toView(at)
-            // The pointer is drawn at its own size in points, not magnified
-            // with the desktop: it has to stay findable when zoomed out.
-            let pointerScale = max(1, Float(viewport.zoom)) * s
+            let pointerScale = Self.pointerPointsPerPixel(zoom: viewport.zoom, desktopScale: desktopScale) * s
             var quad = QuadUniforms(
                 origin: SIMD2(Float(p.x) * s, Float(p.y) * s) - hotspot * pointerScale,
                 size: SIMD2(Float(pointer.width), Float(pointer.height)) * pointerScale,

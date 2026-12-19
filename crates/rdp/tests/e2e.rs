@@ -560,3 +560,23 @@ fn a_company_address_that_works_as_typed_is_not_rewritten() {
         "the wrong one, refused in both forms, asked again"
     );
 }
+
+#[test]
+fn the_computers_pointer_arrives_at_the_size_it_was_sent() {
+    // At 200% Windows sends 64-pixel pointers, which the client must keep
+    // as they are: how large to draw them is the screen's business.
+    let fixture = Fixture::start(Options::default());
+    let answers = Answers::new(true, &["pass"]);
+    let mut client = RdpClient::connect(fixture.target(), answers, None).expect("connect");
+    wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
+    let cursor = client.cursor().expect("a pointer");
+    let side = lynxrdp_rdp_testserver::POINTER_SIZE;
+    assert_eq!(
+        (cursor.width, cursor.height, cursor.hot_x, cursor.hot_y),
+        (side, side, 0, 0)
+    );
+    assert!(
+        cursor.argb.iter().all(|&p| p == 0xff00_ff00),
+        "solid green, opaque"
+    );
+}

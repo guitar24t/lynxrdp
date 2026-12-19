@@ -45,6 +45,7 @@ final class SessionModel {
     /// once; the work, prompts included, happens off the main thread.
     func connect(size: (UInt16, UInt16), scale: UInt32 = 100) {
         state = .connecting
+        renderer?.setDesktopScale(connection.isWindows ? scale : 100)
         stalledSeconds = 0
         let connection = self.connection
         let keyName = self.keyName ?? "your key"

@@ -145,6 +145,22 @@ final class ConnectionTests: XCTestCase {
     }
 }
 
+final class PointerSizeTests: XCTestCase {
+    func testALynxDesktopsPointerIsAPointAPixelUntilZoomedIn() {
+        XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 0.31, desktopScale: 100), 1)
+        XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 2, desktopScale: 100), 2)
+    }
+
+    func testWindowsScalingIsUndoneSoItsPointerIsTheSizeTheMacShows() {
+        // A phone shows a 200% desktop at a third of a point a pixel; the
+        // 64-pixel pointer is 32 points, not 64.
+        XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 1.0 / 3, desktopScale: 200), 0.5)
+        XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 0.5, desktopScale: 150), Float(2.0 / 3), accuracy: 0.0001)
+        // Zoomed in, it grows with the desktop.
+        XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 1.5, desktopScale: 200), 1.5)
+    }
+}
+
 final class WindowsDesktopTests: XCTestCase {
     func testAnIPadGetsItsPixelsAtItsOwnScale() {
         let d = WindowsDesktop.size(points: CGSize(width: 1180, height: 820), scale: 2, pad: true)
