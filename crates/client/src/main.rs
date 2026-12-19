@@ -90,17 +90,28 @@ struct Args {
     /// destination is [user@]host[:port], 3389 unless given.
     #[arg(long)]
     rdp: bool,
-    /// The Windows account (user, DOMAIN\user or user@domain), for --rdp;
-    /// asked for if neither this nor the destination gives one.
-    #[arg(long, requires = "rdp")]
+    /// The Windows account (user, DOMAIN\user or user@domain) for --rdp,
+    /// or the Mac account for --vnc; asked for if neither this nor the
+    /// destination gives one.
+    #[arg(long)]
     user: Option<String>,
     /// Do not play the Windows computer's sound here (--rdp).
     #[arg(long, requires = "rdp")]
     no_sound: bool,
-    /// Keep the Windows password in the system keychain once it signs in,
-    /// and use it next time (--rdp).
-    #[arg(long, requires = "rdp")]
+    /// Keep the password in the system keychain once it signs in, and use
+    /// it next time (--rdp, --vnc).
+    #[arg(long)]
     remember_password: bool,
+    /// Connect to a VNC server instead: a Mac's Screen Sharing, signed in
+    /// to with the Mac's account and password, or any other server, with
+    /// its VNC password. The destination is [account@]host, then ::port or
+    /// :display; 5900 unless given.
+    #[arg(long, conflicts_with = "rdp")]
+    vnc: bool,
+    /// Reach the VNC server through SSH to its host, with -p, -i and -o for
+    /// SSH (--vnc): encrypted, where VNC on its own is not.
+    #[arg(long, requires = "vnc")]
+    through_ssh: bool,
 }
 
 /// File transfer subcommands. Each opens the same SSH tunnel the desktop
@@ -278,6 +289,71 @@ fn run_rdp(args: &Args) -> Result<()> {
         dynamic_resize: !args.no_dynamic_resize,
         clipboard: !args.no_clipboard,
         scale: Some(1),
+        fit: false,
+    };
+    let session = Session {
+        dialer: Some(dialer),
+        waker: slot,
+    };
+    if let Some(reason) = App::run(remote, app_opts, session)? {
+        log::info!("session closed: {reason}");
+    }
+    Ok(())
+}
+
+/// A VNC server, in a session window: directly, or through SSH.
+fn run_vnc(args: &Args) -> Result<()> {
+    let Some(destination) = &args.destination else {
+        bail!("--vnc needs the computer to connect to: [account@]host[::port]");
+    };
+    let (account, host, port) = lynxrdp_vnc::parse_destination(destination)?;
+    let account = args.user.clone().or(account).unwrap_or_default();
+    let ssh = args.through_ssh.then(|| TunnelConfig {
+        destination: if account.is_empty() {
+            host.clone()
+        } else {
+            format!("{account}@{host}")
+        },
+        ssh_port: args.port,
+        identity: args.identity.clone(),
+        options: args.ssh_options.clone(),
+        remote: RemoteTarget::Port(port),
+        prompter: lynxrdp_client::prompt::prompter(),
+    });
+    let mut target = lynxrdp_client::connect::vnc_target(&host, port, &account, ssh)?;
+    if let Some((w, h)) = args.size {
+        (target.width, target.height) = (w.into(), h.into());
+    }
+    target.clipboard = !args.no_clipboard;
+    let key = lynxrdp_client::connect::vnc_key(&host, port);
+    let mut dialer = lynxrdp_client::connect::vnc_dialer(target, args.remember_password, &key);
+    let (_waker, slot) = lynxrdp_client::app::make_waker();
+    let remote = dialer
+        .dial(Some(lynxrdp_client::app::shared_waker_for(&slot)))
+        .context("connecting to the VNC server")?;
+    let mac = remote.vnc_client().is_some_and(|c| c.is_mac());
+    let account = remote
+        .vnc_client()
+        .map_or(account, |c| c.credentials().0.to_string());
+    lynxrdp_client::connect::remember_vnc_password(&remote, args.remember_password, &account, &key);
+    log::info!(
+        "connected to {}, screen {}x{}",
+        remote.info().server_name,
+        remote.size().0,
+        remote.size().1
+    );
+    let app_opts = AppOptions {
+        fullscreen: args.fullscreen,
+        title: format!(
+            "{destination} ({})",
+            if mac { "Screen Sharing" } else { "VNC" }
+        ),
+        dynamic_resize: !args.no_dynamic_resize,
+        clipboard: !args.no_clipboard,
+        // A Mac's screen comes at its own pixels, Retina ones included: shown
+        // one for one, not magnified.
+        scale: if mac { Some(1) } else { args.scale },
+        fit: true,
     };
     let session = Session {
         dialer: Some(dialer),
@@ -297,6 +373,12 @@ fn run() -> Result<()> {
     }
     if args.rdp {
         return run_rdp(&args);
+    }
+    if args.vnc {
+        return run_vnc(&args);
+    }
+    if args.user.is_some() || args.remember_password {
+        bail!("--user and --remember-password are for --rdp and --vnc: a LynxRDP session's user goes in the destination, user@host");
     }
     // The endpoint, not a connection: the session window keeps it and dials it
     // again if the link drops, so the way back is the same way it came. The
@@ -348,6 +430,8 @@ fn run() -> Result<()> {
         dynamic_resize: !args.no_dynamic_resize,
         clipboard: !args.no_clipboard,
         scale: args.scale,
+
+        fit: false,
     };
     let session = Session {
         dialer: Some(lynxrdp_client::remote::Dialer::Lynx {

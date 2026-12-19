@@ -280,6 +280,23 @@ is a full protocol client with no window, which is what `tests/e2e.rs` drives
 against a real session on Xvfb. New protocol features should be reachable from
 it, or they cannot be tested end to end.
 
+**The VNC client is `crates/vnc`** (`lynxrdp-vnc`, on vnc-rs). Its tests
+run against `crates/vnc-testserver`, LynxRDP's own RFB server, and in CI
+against TigerVNC's Xvnc. What vnc-rs does that has to be worked around:
+
+- It cannot be told a server is a Mac after it has started, and a Mac's
+  sign-in needs the account and password up front: so `connect` reads the
+  server's greeting and security types on a connection of its own first.
+- Waiting for its next event holds the lock that sending input needs: the
+  session's `select!` ends before anything is sent, and a resize, which
+  waits for the server's answer among the events, runs as a task of its own.
+- It asks only for the first picture; the session asks for the rest.
+- It answers a client resize only from an update with nothing else in it,
+  as TigerVNC sends one; a test server that adds the picture is dropped.
+- A refused VNC password under RFB 3.8 comes back as `General(reason)`, not
+  `WrongPassword`; cut text is read and written as UTF-8, where RFB means
+  Latin-1, so only ASCII is sent.
+
 **The RDP client is `crates/rdp`** (`lynxrdp-rdp`, on IronRDP). Its tests
 run against `crates/rdp-testserver`, IronRDP's own server streaming a test
 pattern and a tone, and in CI's `windows-rdp` job against a real Windows.

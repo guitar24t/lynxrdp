@@ -256,6 +256,7 @@ struct Editor {
     ssh_port: String,
     remote_port: String,
     rdp_port: String,
+    vnc_port: String,
     identity: String,
     size: String,
     ssh_options: String,
@@ -276,6 +277,7 @@ impl Editor {
                 .map(|p| p.to_string())
                 .unwrap_or_default(),
             rdp_port: profile.rdp_port.map(|p| p.to_string()).unwrap_or_default(),
+            vnc_port: profile.vnc_port.map(|p| p.to_string()).unwrap_or_default(),
             identity: profile
                 .identity
                 .as_ref()
@@ -302,6 +304,7 @@ impl Editor {
         p.ssh_port = parse_port(&self.ssh_port, "SSH port")?;
         p.remote_port = parse_port(&self.remote_port, "LynxRDP port")?;
         p.rdp_port = parse_port(&self.rdp_port, "Remote Desktop port")?;
+        p.vnc_port = parse_port(&self.vnc_port, "VNC port")?;
         p.identity = match self.identity.trim() {
             "" => None,
             text => Some(PathBuf::from(text)),
@@ -831,6 +834,14 @@ impl Launcher {
                         self.error = Some(format!(
                             "{} is a Windows computer: it has one desktop for each account, \
                              which Connect opens.",
+                            profile.name
+                        ));
+                        return;
+                    }
+                    if profile.is_vnc() {
+                        self.error = Some(format!(
+                            "{} is a VNC server: it shows the one desktop it has, which \
+                             Connect opens.",
                             profile.name
                         ));
                         return;
@@ -1853,6 +1864,15 @@ impl Launcher {
                                     "Windows Remote Desktop",
                                 )
                                 .on_hover_text("A Windows computer's own Remote Desktop");
+                                ui.selectable_value(
+                                    &mut editor.profile.protocol,
+                                    Protocol::Vnc,
+                                    "VNC (Mac or other)",
+                                )
+                                .on_hover_text(
+                                    "A Mac's Screen Sharing, signed in to with its account, or \
+                                     any VNC server with its password",
+                                );
                             });
                             ui.end_row();
 
@@ -1881,6 +1901,55 @@ impl Launcher {
 
                                 field(ui, &t, "Screen size");
                                 mono(ui, &mut editor.size, 160.0, "follow the window");
+                                ui.end_row();
+                                return;
+                            }
+
+                            if editor.profile.is_vnc() {
+                                field(ui, &t, "Mac account");
+                                mono(
+                                    ui,
+                                    &mut editor.profile.user,
+                                    280.0,
+                                    "a Mac's account; empty for other servers",
+                                );
+                                ui.end_row();
+
+                                field(ui, &t, "VNC port");
+                                mono(
+                                    ui,
+                                    &mut editor.vnc_port,
+                                    96.0,
+                                    &lynxrdp_vnc::DEFAULT_PORT.to_string(),
+                                );
+                                ui.end_row();
+
+                                field(ui, &t, "Security");
+                                ui.checkbox(&mut editor.profile.through_ssh, "Through SSH")
+                                    .on_hover_text(
+                                        "VNC itself is not encrypted. Through SSH it is, and the \
+                                         computer's host key is checked: a Mac needs Remote \
+                                         Login on, in Settings > General > Sharing.",
+                                    );
+                                ui.end_row();
+
+                                if editor.profile.through_ssh {
+                                    field(ui, &t, "SSH port");
+                                    mono(ui, &mut editor.ssh_port, 96.0, "default");
+                                    ui.end_row();
+
+                                    field(ui, &t, "Identity file");
+                                    mono(
+                                        ui,
+                                        &mut editor.identity,
+                                        400.0,
+                                        "ssh -i, if not the default",
+                                    );
+                                    ui.end_row();
+                                }
+
+                                field(ui, &t, "Screen size");
+                                mono(ui, &mut editor.size, 160.0, "the server's");
                                 ui.end_row();
                                 return;
                             }
@@ -1940,6 +2009,20 @@ impl Launcher {
                                 "Resize the remote screen with the window",
                             );
                             ui.checkbox(&mut editor.profile.clipboard, "Share the clipboard");
+                            if editor.profile.is_vnc() {
+                                ui.checkbox(
+                                    &mut editor.profile.remember_password,
+                                    "Remember the password in the system keychain",
+                                )
+                                .on_hover_text(
+                                    "Kept by the operating system's own keychain, never in a file. \
+                                     Off, the password is asked for each time.",
+                                );
+                                ui.add_space(theme::UNIT);
+                                if ui.button("Forget the saved password").clicked() {
+                                    editor.note = Some(forget_password(&editor.profile));
+                                }
+                            }
                             if editor.profile.is_rdp() {
                                 ui.checkbox(
                                     &mut editor.profile.sound,
@@ -2828,6 +2911,14 @@ fn row_detail(profile: &Profile) -> String {
             Some(port) if port != lynxrdp_rdp::DEFAULT_PORT => format!("Remote Desktop :{port}"),
             _ => "Remote Desktop".to_string(),
         });
+    } else if profile.is_vnc() {
+        parts.push(match profile.vnc_port {
+            Some(port) if port != lynxrdp_vnc::DEFAULT_PORT => format!("VNC :{port}"),
+            _ => "VNC".to_string(),
+        });
+        if profile.through_ssh {
+            parts.push("through SSH".to_string());
+        }
     } else if let Some(port) = profile.ssh_port {
         parts.push(format!(":{port}"));
     }
@@ -2837,14 +2928,18 @@ fn row_detail(profile: &Profile) -> String {
     parts.join("  ")
 }
 
-/// Forget a Remote Desktop connection's remembered password.
+/// Forget a Remote Desktop or VNC connection's remembered password.
 fn forget_password(profile: &Profile) -> String {
-    let endpoint = profile.rdp_endpoint();
+    let endpoint = profile.password_endpoint();
     let user = profile.user.trim();
-    if user.is_empty() {
+    // A VNC server that is not a Mac has a password and no account.
+    if user.is_empty() && !profile.is_vnc() {
         return "No password is remembered without an account.".into();
     }
     match crate::credentials::forget_password(user, &endpoint) {
+        Ok(()) if user.is_empty() => {
+            format!("The password for {endpoint} is forgotten, if one was kept.")
+        }
         Ok(()) => format!("The password for {user} at {endpoint} is forgotten, if one was kept."),
         Err(e) => format!("{e:#}"),
     }

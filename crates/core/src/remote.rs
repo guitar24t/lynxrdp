@@ -1,12 +1,13 @@
-//! A remote desktop of either kind: a LynxRDP session, over SSH, or a
-//! Windows computer's own Remote Desktop.
+//! A remote desktop of any kind: a LynxRDP session, over SSH, a Windows
+//! computer's own Remote Desktop, or a VNC server -- a Mac's Screen Sharing
+//! or any other.
 //!
 //! The session window and the mobile core hold a [`Remote`] and call the
 //! same methods on it whichever it is. What only a LynxRDP session can do --
 //! file transfer, clipboard images and files, dropping files onto the
-//! desktop -- does nothing, or says it cannot, on Remote Desktop; the window
-//! never offers it there, because an RDP session reports only the features
-//! it has in [`ServerInfo::features`], as a LynxRDP server does.
+//! desktop -- does nothing, or says it cannot, on the others; the window
+//! never offers it there, because they report only the features they have
+//! in [`ServerInfo::features`], as a LynxRDP server does.
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use anyhow::{bail, Result};
 use lynxrdp_proto::message::{button, features, CursorImage};
 use lynxrdp_proto::{keysym, Framebuffer, Message};
 use lynxrdp_rdp::{Button, Input, RdpClient, RdpEvent, RdpTarget, Waker};
+use lynxrdp_vnc::{VncClient, VncEvent, VncTarget};
 
 use crate::connection::{Client, ClientEvent, ConnectOptions, ServerInfo, Transfer};
 use crate::tunnel::{Endpoint, KillHandle};
@@ -29,6 +31,14 @@ use crate::tunnel::{Endpoint, KillHandle};
 pub enum Remote {
     Lynx(Client),
     Rdp(Box<RdpRemote>),
+    Vnc(Box<VncRemote>),
+}
+
+/// A VNC session, with what the window asks of every session.
+pub struct VncRemote {
+    client: VncClient,
+    info: ServerInfo,
+    frame_id: u64,
 }
 
 /// A Remote Desktop session, with what the window asks of every session.
@@ -45,6 +55,7 @@ impl std::fmt::Debug for Remote {
         match self {
             Self::Lynx(client) => client.fmt(f),
             Self::Rdp(remote) => remote.client.fmt(f),
+            Self::Vnc(remote) => remote.client.fmt(f),
         }
     }
 }
@@ -89,29 +100,64 @@ impl Remote {
         }))
     }
 
+    /// A VNC session. Its features gain [`features::RESIZE`] once the
+    /// server says it resizes on request; a Mac's never does.
+    pub fn vnc(client: VncClient) -> Self {
+        let kind = if client.is_mac() {
+            "Screen Sharing"
+        } else {
+            "VNC"
+        };
+        let mut info = ServerInfo {
+            server_name: format!("{kind} at {}", client.endpoint()),
+            features: features::LOCAL_CURSOR | features::CLIPBOARD,
+            session_id: 0,
+            username: client.credentials().0.to_string(),
+        };
+        if client.can_resize() {
+            info.features |= features::RESIZE;
+        }
+        Self::Vnc(Box::new(VncRemote {
+            client,
+            info,
+            frame_id: 0,
+        }))
+    }
+
     pub fn is_rdp(&self) -> bool {
         matches!(self, Self::Rdp(_))
+    }
+
+    pub fn is_vnc(&self) -> bool {
+        matches!(self, Self::Vnc(_))
+    }
+
+    pub fn vnc_client(&self) -> Option<&VncClient> {
+        match self {
+            Self::Vnc(remote) => Some(&remote.client),
+            _ => None,
+        }
     }
 
     /// The LynxRDP client, for what only it does.
     pub fn lynx(&self) -> Option<&Client> {
         match self {
             Self::Lynx(client) => Some(client),
-            Self::Rdp(_) => None,
+            Self::Rdp(_) | Self::Vnc(_) => None,
         }
     }
 
     pub fn lynx_mut(&mut self) -> Option<&mut Client> {
         match self {
             Self::Lynx(client) => Some(client),
-            Self::Rdp(_) => None,
+            Self::Rdp(_) | Self::Vnc(_) => None,
         }
     }
 
     /// The Remote Desktop session, for what only it does.
     pub fn rdp_client(&self) -> Option<&RdpClient> {
         match self {
-            Self::Lynx(_) => None,
+            Self::Lynx(_) | Self::Vnc(_) => None,
             Self::Rdp(remote) => Some(&remote.client),
         }
     }
@@ -120,6 +166,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.info(),
             Self::Rdp(remote) => &remote.info,
+            Self::Vnc(remote) => &remote.info,
         }
     }
 
@@ -127,6 +174,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => FramebufferRef::Borrowed(client.framebuffer()),
             Self::Rdp(remote) => FramebufferRef::Locked(remote.client.framebuffer()),
+            Self::Vnc(remote) => FramebufferRef::Locked(remote.client.framebuffer()),
         }
     }
 
@@ -134,6 +182,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.size(),
             Self::Rdp(remote) => remote.client.size(),
+            Self::Vnc(remote) => remote.client.size(),
         }
     }
 
@@ -141,6 +190,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.cursor(),
             Self::Rdp(remote) => remote.client.cursor(),
+            Self::Vnc(remote) => remote.client.cursor(),
         }
     }
 
@@ -148,6 +198,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.closed(),
             Self::Rdp(remote) => remote.client.closed(),
+            Self::Vnc(remote) => remote.client.closed(),
         }
     }
 
@@ -158,7 +209,7 @@ impl Remote {
     pub fn quiet_for(&self) -> Duration {
         match self {
             Self::Lynx(client) => client.quiet_for(),
-            Self::Rdp(_) => Duration::ZERO,
+            Self::Rdp(_) | Self::Vnc(_) => Duration::ZERO,
         }
     }
 
@@ -168,17 +219,21 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.send(msg),
             Self::Rdp(remote) => remote.send(msg),
+            Self::Vnc(remote) => remote.send(msg),
         }
     }
 
     /// A key, by the physical key pressed (its W3C code name, as winit's
-    /// `KeyCode` prints) and the keysym it typed. LynxRDP sends the keysym;
-    /// Remote Desktop sends the physical key's scancode, so Windows applies
-    /// its own keyboard layout, and falls back to the keysym for a key it
-    /// cannot place.
+    /// `KeyCode` prints) and the keysym it typed. LynxRDP and VNC send the
+    /// keysym; Remote Desktop sends the physical key's scancode, so Windows
+    /// applies its own keyboard layout, and falls back to the keysym for a
+    /// key it cannot place.
     pub fn key(&self, physical: Option<&str>, keysym: u32, down: bool) -> Result<()> {
         match self {
             Self::Lynx(client) => client.send(&Message::KeyEvent { keysym, down }),
+            Self::Vnc(remote) => remote
+                .client
+                .input(vec![lynxrdp_vnc::Input::Key { keysym, down }]),
             Self::Rdp(remote) => {
                 match physical
                     .and_then(lynxrdp_rdp::scancode_for_code)
@@ -207,15 +262,26 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.type_text(text),
             Self::Rdp(remote) => remote.client.input(vec![Input::Text(text.to_string())]),
+            // VNC has no text, only keys: each character is pressed and
+            // released as its keysym, as LynxRDP's client types.
+            Self::Vnc(remote) => remote.client.input(
+                text.chars()
+                    .flat_map(|c| {
+                        let keysym = keysym::keysym_from_char(c);
+                        [true, false].map(|down| lynxrdp_vnc::Input::Key { keysym, down })
+                    })
+                    .collect(),
+            ),
         }
     }
 
     /// Ask for the whole screen again. Remote Desktop repaints on its own
-    /// after a resize or reconnection, so there it asks nothing.
+    /// after a resize or reconnection, and a VNC session asks for changes
+    /// all the time, so there it asks nothing.
     pub fn request_refresh(&self) -> Result<()> {
         match self {
             Self::Lynx(client) => client.request_refresh(),
-            Self::Rdp(_) => Ok(()),
+            Self::Rdp(_) | Self::Vnc(_) => Ok(()),
         }
     }
 
@@ -223,6 +289,18 @@ impl Remote {
     pub fn ctrl_alt_del(&self) -> Result<()> {
         match self {
             Self::Rdp(remote) => remote.client.input(lynxrdp_rdp::ctrl_alt_del()),
+            // The three keys, for a Windows or Linux machine behind VNC.
+            Self::Vnc(remote) => {
+                let keys = [keysym::CONTROL_L, keysym::ALT_L, keysym::DELETE];
+                let press = keys.map(|keysym| lynxrdp_vnc::Input::Key { keysym, down: true });
+                let release = keys.map(|keysym| lynxrdp_vnc::Input::Key {
+                    keysym,
+                    down: false,
+                });
+                remote
+                    .client
+                    .input(press.into_iter().chain(release.into_iter().rev()).collect())
+            }
             Self::Lynx(_) => bail!("Ctrl+Alt+Del is sent as keys to a LynxRDP session"),
         }
     }
@@ -238,6 +316,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.poll_event(timeout),
             Self::Rdp(remote) => Ok(remote.client.poll_event(timeout).map(|e| remote.event(e))),
+            Self::Vnc(remote) => Ok(remote.client.poll_event(timeout).map(|e| remote.event(e))),
         }
     }
 
@@ -245,6 +324,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.try_event(),
             Self::Rdp(remote) => Ok(remote.client.try_event().map(|e| remote.event(e))),
+            Self::Vnc(remote) => Ok(remote.client.try_event().map(|e| remote.event(e))),
         }
     }
 
@@ -252,14 +332,15 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.has_pending_events(),
             Self::Rdp(remote) => remote.client.has_pending_events(),
+            Self::Vnc(remote) => remote.client.has_pending_events(),
         }
     }
 
-    /// Measure the round trip; nothing to do for Remote Desktop.
+    /// Measure the round trip; nothing to do for Remote Desktop or VNC.
     pub fn ping(&mut self) -> Result<()> {
         match self {
             Self::Lynx(client) => client.ping(),
-            Self::Rdp(_) => Ok(()),
+            Self::Rdp(_) | Self::Vnc(_) => Ok(()),
         }
     }
 
@@ -268,6 +349,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.disconnect(reason),
             Self::Rdp(remote) => remote.client.disconnect(),
+            Self::Vnc(remote) => remote.client.disconnect(),
         }
     }
 
@@ -276,6 +358,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.abandon(reason),
             Self::Rdp(remote) => remote.client.disconnect(),
+            Self::Vnc(remote) => remote.client.disconnect(),
         }
     }
 
@@ -320,6 +403,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.request_file_with_overwrite(remote, local, replace),
             Self::Rdp(_) => bail!("files cannot be copied over Remote Desktop yet"),
+            Self::Vnc(_) => bail!("files cannot be copied over VNC"),
         }
     }
 
@@ -332,20 +416,21 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.send_file_with_overwrite(local, dest, replace),
             Self::Rdp(_) => bail!("files cannot be copied over Remote Desktop yet"),
+            Self::Vnc(_) => bail!("files cannot be copied over VNC"),
         }
     }
 
     pub fn offer_clipboard_image(&mut self, png: Vec<u8>) -> Result<()> {
         match self {
             Self::Lynx(client) => client.offer_clipboard_image(png),
-            Self::Rdp(_) => Ok(()),
+            Self::Rdp(_) | Self::Vnc(_) => Ok(()),
         }
     }
 
     pub fn offer_clipboard_files(&mut self, paths: &[PathBuf]) -> Result<()> {
         match self {
             Self::Lynx(client) => client.offer_clipboard_files(paths),
-            Self::Rdp(_) => Ok(()),
+            Self::Rdp(_) | Self::Vnc(_) => Ok(()),
         }
     }
 
@@ -359,6 +444,7 @@ impl Remote {
         match self {
             Self::Lynx(client) => client.drop_files(files, x, y),
             Self::Rdp(_) => bail!("files cannot be dropped onto a Remote Desktop yet"),
+            Self::Vnc(_) => bail!("files cannot be dropped onto a VNC desktop"),
         }
     }
 
@@ -497,6 +583,63 @@ fn scancode_for_letter(ks: u32) -> Option<u16> {
     lynxrdp_rdp::scancode_for_code(&code)
 }
 
+impl VncRemote {
+    fn send(&self, msg: &Message) -> Result<()> {
+        use lynxrdp_vnc::{Button as VncButton, Input as VncInput};
+        let input = match msg {
+            Message::PointerMotion { x, y } => VncInput::Pointer { x: *x, y: *y },
+            Message::PointerButton { button: b, down } => {
+                let button = match *b {
+                    button::LEFT => VncButton::Left,
+                    button::MIDDLE => VncButton::Middle,
+                    button::RIGHT => VncButton::Right,
+                    _ => return Ok(()),
+                };
+                VncInput::Button {
+                    button,
+                    down: *down,
+                }
+            }
+            // Both count notches, down and right positive.
+            Message::Scroll { dx, dy } => VncInput::Wheel {
+                vertical: i32::from(*dy),
+                horizontal: i32::from(*dx),
+            },
+            Message::KeyEvent { keysym, down } => VncInput::Key {
+                keysym: *keysym,
+                down: *down,
+            },
+            Message::ResizeRequest { width, height } => {
+                return self.client.resize(u32::from(*width), u32::from(*height));
+            }
+            Message::ClipboardText { text } => return self.client.set_clipboard(text),
+            _ => return Ok(()),
+        };
+        self.client.input(vec![input])
+    }
+
+    fn event(&mut self, event: VncEvent) -> ClientEvent {
+        // The server may say it resizes only after the session started.
+        if self.client.can_resize() {
+            self.info.features |= features::RESIZE;
+        }
+        match event {
+            VncEvent::Frame { dirty } => {
+                self.frame_id += 1;
+                ClientEvent::Frame {
+                    frame_id: self.frame_id,
+                    dirty,
+                }
+            }
+            VncEvent::Resized { width, height } => ClientEvent::Resized { width, height },
+            VncEvent::Cursor(cursor) => ClientEvent::Cursor(cursor),
+            VncEvent::Clipboard(text) => ClientEvent::Clipboard(text),
+            VncEvent::Notice(text) => ClientEvent::Notice(text),
+            VncEvent::Disconnected(reason) => ClientEvent::Disconnected(reason),
+        }
+    }
+}
+
 /// How to reach a remote desktop again: for the first connection, and for
 /// each reconnection after the link fails.
 pub enum Dialer {
@@ -510,6 +653,12 @@ pub enum Dialer {
     Rdp {
         target: Box<RdpTarget>,
         questions: Arc<dyn lynxrdp_rdp::Questions>,
+    },
+    /// A VNC server, likewise with the password kept in memory -- and for a
+    /// Mac, the account.
+    Vnc {
+        target: Box<VncTarget>,
+        questions: Arc<dyn lynxrdp_vnc::Questions>,
     },
 }
 
@@ -530,6 +679,14 @@ impl Dialer {
                 let scale = target.scale;
                 Ok(Remote::rdp(client, scale))
             }
+            Self::Vnc { target, questions } => {
+                let client = VncClient::connect((**target).clone(), Arc::clone(questions), waker)?;
+                target.password = Some(client.credentials().1.clone());
+                if client.is_mac() {
+                    target.account = client.credentials().0.to_string();
+                }
+                Ok(Remote::vnc(client))
+            }
         }
     }
 
@@ -538,12 +695,16 @@ impl Dialer {
     pub fn kill_handle(&self) -> KillHandle {
         match self {
             Self::Lynx { endpoint, .. } => endpoint.kill_handle(),
-            Self::Rdp { .. } => KillHandle::default(),
+            Self::Rdp { .. } | Self::Vnc { .. } => KillHandle::default(),
         }
     }
 
     pub fn is_rdp(&self) -> bool {
         matches!(self, Self::Rdp { .. })
+    }
+
+    pub fn is_vnc(&self) -> bool {
+        matches!(self, Self::Vnc { .. })
     }
 
     /// Close what the dialer holds open between connections: a LynxRDP

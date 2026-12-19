@@ -72,6 +72,33 @@ pub(super) fn initial_window_size(
     requested
 }
 
+/// The window for a screen that stays its own size: that size, magnified,
+/// or -- when that is more than nine tenths of the monitor either way --
+/// the largest window of the screen's shape that fits in that, which the
+/// screen is then shrunk to fill.
+pub(super) fn fit_window_size(
+    remote: Size,
+    scale: u32,
+    monitor: Option<PhysicalSize<u32>>,
+) -> PhysicalSize<u32> {
+    let want = (
+        remote.0.saturating_mul(scale.max(1)),
+        remote.1.saturating_mul(scale.max(1)),
+    );
+    let Some(m) = monitor.filter(|m| m.width > 0 && m.height > 0) else {
+        return PhysicalSize::new(want.0, want.1);
+    };
+    let room = (m.width * 9 / 10, m.height * 9 / 10);
+    if want.0 <= room.0 && want.1 <= room.1 || want.0 == 0 || want.1 == 0 {
+        return PhysicalSize::new(want.0, want.1);
+    }
+    let ratio = (f64::from(room.0) / f64::from(want.0)).min(f64::from(room.1) / f64::from(want.1));
+    PhysicalSize::new(
+        ((f64::from(want.0) * ratio) as u32).max(1),
+        ((f64::from(want.1) * ratio) as u32).max(1),
+    )
+}
+
 /// A Windows desktop's first window: four fifths of the monitor each way,
 /// in its pixels, since Windows is asked to be whatever size the window is.
 /// Without a monitor to go by, 1280x800.
@@ -100,6 +127,30 @@ mod tests {
             PhysicalSize::new(1536, 864)
         );
         assert_eq!(rdp_window_size(None), PhysicalSize::new(1280, 800));
+    }
+
+    #[test]
+    fn a_fixed_screen_opens_at_its_size_or_shrunk_to_fit_the_monitor() {
+        let laptop = Some(PhysicalSize::new(3024, 1964));
+        assert_eq!(
+            fit_window_size((1920, 1080), 1, laptop),
+            PhysicalSize::new(1920, 1080),
+            "fits: its own size"
+        );
+        assert_eq!(
+            fit_window_size((5120, 2880), 1, laptop),
+            PhysicalSize::new(2721, 1530),
+            "a 5K Mac: nine tenths of the laptop's width, its shape kept"
+        );
+        assert_eq!(
+            fit_window_size((1024, 768), 2, laptop),
+            PhysicalSize::new(2048, 1536),
+            "magnified, where that fits"
+        );
+        assert_eq!(
+            fit_window_size((5120, 2880), 1, None),
+            PhysicalSize::new(5120, 2880)
+        );
     }
 
     #[test]
