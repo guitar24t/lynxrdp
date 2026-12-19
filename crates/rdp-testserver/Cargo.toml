@@ -1,0 +1,28 @@
+[package]
+name = "lynxrdp-rdp-testserver"
+description = "An RDP server that streams a test pattern and a tone, for testing LynxRDP's Remote Desktop client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+crossbeam-channel = { workspace = true }
+ironrdp-server = { version = "0.15", default-features = false, features = ["egfx", "helper", "rustls-ring"] }
+ironrdp-egfx = "0.6"
+ironrdp-dvc = "0.11"
+ironrdp-svc = "0.11"
+ironrdp-rdpsnd = "0.12"
+ironrdp-cliprdr = "0.10"
+ironrdp-connector = "0.14"
+ironrdp-core = { version = "0.3", features = ["alloc"] }
+ironrdp-pdu = "0.12"
+# The H.264 encoder, built from source: a test fixture, never shipped.
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+rcgen = "0.14"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"] }
+async-trait = "0.1"

@@ -140,6 +140,41 @@ biometrics on a key that asks for them, not the PIN.
   same: iOS keeps an app's Keychain items when the app is deleted, so the
   first launch of a new install deletes the last install's PIN and keys.
 
+## Windows Remote Desktop
+
+The client can also connect to a Windows computer's own Remote Desktop
+(`crates/rdp`, on IronRDP). There is no LynxRDP server and no SSH in that
+path: the client speaks RDP to Windows directly, over TCP to port 3389, so
+the computer's Remote Desktop is what is exposed, as it is to Microsoft's
+own client. Reach it over the local network, a VPN or similar; RD Gateway
+is not supported.
+
+* **TLS, then NLA.** The connection is upgraded to TLS (rustls, ring), and
+  the user signs in with Network Level Authentication: CredSSP with NTLM,
+  which covers local and Microsoft accounts. Kerberos and smart cards are
+  not supported. A server that offers TLS without NLA is accepted too, as
+  `mstsc` accepts it. The client never writes TLS secrets to a key log, even
+  with `SSLKEYLOGFILE` set.
+* **The computer's certificate is checked before any password is sent.**
+  Windows signs Remote Desktop with a certificate it makes for itself, which
+  no authority vouches for, so the first connection to a computer shows the
+  certificate -- its SHA-256, and the SHA-1 thumbprint Windows' certificate
+  manager shows, to compare on the computer -- and asks. Accepted, it is
+  pinned for that `host:port` in `rdp_hosts`. From then on a different
+  certificate is refused without a prompt, as SSH refuses a changed host key:
+  "Windows renewed its certificate" and "someone is in the middle" look the
+  same from here. The user can forget a computer's certificate, deliberately,
+  to be asked again. A certificate a certificate authority vouches for, for
+  the name connected to, is accepted without a pin.
+* **The password is asked for after the certificate is trusted**, and is
+  kept in memory, wiped on drop, only for the life of the window, so a
+  reconnection need not ask again. A refused password is asked for again,
+  three times at most.
+* **Clipboard text** is the only clipboard format exchanged, and only when
+  the connection allows it. Files, drives, printers and smart cards are not
+  redirected; the device redirection channel is opened with no devices,
+  because Windows only sends sound when it is present.
+
 ## Local users on the client
 
 The client opens local endpoints of its own while it is running, and the

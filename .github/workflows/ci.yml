@@ -27,6 +27,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      # The RDP client plays sound through ALSA on Linux.
+      - name: Sound headers
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test-linux:
@@ -39,7 +42,7 @@ jobs:
         # is the only test that exercises the transport the product ships over.
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb xterm xfonts-base xdotool xclip python3-gi gir1.2-gtk-3.0 xdg-user-dirs fuse3 x11-utils x11-xserver-utils libxkbcommon-x11-0 libxkbcommon0 openssh-server openssh-client
+          sudo apt-get install -y -q xvfb xterm xfonts-base xdotool xclip python3-gi gir1.2-gtk-3.0 xdg-user-dirs fuse3 x11-utils x11-xserver-utils libxkbcommon-x11-0 libxkbcommon0 openssh-server openssh-client libasound2-dev
       - name: Desktop session selection
         run: python3 tools/check-startwm.py
       - uses: dtolnay/rust-toolchain@stable
@@ -84,6 +87,11 @@ jobs:
       # the monitor job), and an integration test only runs when named: with
       # this step missing, a change to Report::to_json merged green and the
       # fixture guarded nothing.
+      # The RDP client against IronRDP's own server, streaming a test
+      # pattern and a tone: NLA, certificate pinning, H.264 through OpenH264,
+      # input, clipboard and sound.
+      - name: RDP client
+        run: cargo test -p lynxrdp-rdp --test e2e -- --test-threads=4
       - name: Monitoring report fixture
         run: cargo test -p lynxrdp-server --test report_fixture
       - name: Doc tests
@@ -139,8 +147,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      - name: Sound headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev
+      # lynxrdp-rdp's end-to-end tests run here too, so its H.264 decoder is
+      # tested on each platform's own: VideoToolbox on macOS, Media
+      # Foundation on Windows, OpenH264 on Linux.
       - name: Test protocol and client crates
-        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
+        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-rdp -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
       - name: Build release client
         run: cargo build --release -p lynxrdp-client --target ${{ matrix.target }}
       # The Linux legs stop here. They exist to run the tests and a release
@@ -187,6 +201,35 @@ jobs:
   # Xcode project generated from project.yml, and the app built and its unit
   # tests run on a simulator. Checked on every run, so a change to the Rust
   # that breaks the app fails the pull request that made it.
+  # The RDP client against a real Windows: the runner's own Remote Desktop,
+  # signed in to with NLA as an account made here (WRHS's recipe).
+  windows-rdp:
+    name: RDP client (real Windows Remote Desktop)
+    needs: [lint]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the test
+        run: cargo test -p lynxrdp-rdp --test windows --no-run
+      - name: Make an account and turn Remote Desktop on with NLA
+        shell: powershell
+        run: |
+          $pw = 'Lx1!' + [guid]::NewGuid().ToString('N').Substring(0, 20)
+          Write-Host "::add-mask::$pw"
+          New-LocalUser -Name lynxrdptest -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Remote Desktop Users' -Member lynxrdptest
+          $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+          Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value 0 -Type DWord
+          Set-ItemProperty -Path "$ts\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1 -Type DWord
+          Start-Service -Name TermService
+          "LYNXRDP_TEST_RDP_USER=lynxrdptest" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "LYNXRDP_TEST_RDP_PASSWORD=$pw" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Sign in to this computer's Remote Desktop
+        run: cargo test -p lynxrdp-rdp --test windows -- --ignored --nocapture
+
   ios:
     name: iOS app
     needs: [lint]
