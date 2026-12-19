@@ -48,11 +48,12 @@ fn platform() -> Option<Factory> {
 
 #[cfg(not(any(windows, target_vendor = "apple")))]
 fn platform() -> Option<Factory> {
-    use ironrdp_egfx::decode::{OpenH264Decoder, YuvMatrix};
+    // OpenH264 hands the pipeline YUV planes, which it converts with the
+    // transform MS-RDPEGFX specifies; the decoder's own default matrix,
+    // BT.709 full range, is the graphics pipeline's for anything it converts.
+    use ironrdp_egfx::decode::OpenH264Decoder;
     Some(std::sync::Arc::new(|| {
-        start("OpenH264", || {
-            OpenH264Decoder::new().map(|d| d.with_yuv_matrix(YuvMatrix::Bt601Limited))
-        })
+        start("OpenH264", OpenH264Decoder::new)
     }))
 }
 

@@ -163,9 +163,12 @@ impl Server {
             let _ = observed_tx.send(event);
         });
         let identity = TlsIdentityCtx::init_from_paths(cert, key).context("TLS identity")?;
+        // Bound here and served as it is, so the port is listening before
+        // `start` returns: releasing it for IronRDP's server to bind again
+        // left a moment in which a client was refused.
         let listener = std::net::TcpListener::bind(options.bind).context("binding")?;
+        listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
-        drop(listener);
         let events: Events = Arc::new(Mutex::new(None));
         let clipboard = Arc::new(Mutex::new(None));
         let (stop, stopped) = tokio::sync::oneshot::channel();
@@ -182,7 +185,8 @@ impl Server {
                         .expect("runtime");
                     runtime.block_on(async move {
                         let result = serve(
-                            options, addr, identity, events, clipboard, observer, stopped, ready_tx,
+                            options, listener, identity, events, clipboard, observer, stopped,
+                            ready_tx,
                         )
                         .await;
                         if let Err(error) = result {
@@ -260,7 +264,7 @@ impl Drop for Server {
 #[allow(clippy::too_many_arguments)]
 async fn serve(
     options: Options,
-    addr: SocketAddr,
+    listener: std::net::TcpListener,
     identity: TlsIdentityCtx,
     events: Events,
     clipboard: Arc<Mutex<Option<String>>>,
@@ -269,6 +273,10 @@ async fn serve(
     ready: std::sync::mpsc::Sender<()>,
 ) -> anyhow::Result<()> {
     let acceptor = identity.make_acceptor().context("TLS acceptor")?;
+    let addr = listener.local_addr()?;
+    let mut source = Source {
+        listener: tokio::net::TcpListener::from_std(listener)?,
+    };
     let builder = RdpServer::builder().with_addr(addr);
     let builder = if options.nla {
         builder.with_hybrid(acceptor, identity.pub_key.clone())
@@ -313,8 +321,30 @@ async fn serve(
     }));
     let _ = ready.send(());
     tokio::select! {
-        result = server.run() => result.context("server"),
+        result = server.serve(&mut source) => result.context("server"),
         _ = stopped => Ok(()),
+    }
+}
+
+/// The listener `start` bound, as IronRDP's server takes connections.
+struct Source {
+    listener: tokio::net::TcpListener,
+}
+
+#[async_trait::async_trait]
+impl ironrdp_server::ConnectionSource for Source {
+    type Stream = tokio::net::TcpStream;
+
+    async fn accept(
+        &mut self,
+    ) -> std::io::Result<Option<ironrdp_server::IncomingConnection<Self::Stream>>> {
+        let (stream, peer) = self.listener.accept().await?;
+        stream.set_nodelay(true).ok();
+        Ok(Some(ironrdp_server::IncomingConnection::new(
+            stream,
+            ironrdp_server::TransportTls::Managed,
+            Some(peer),
+        )))
     }
 }
 
