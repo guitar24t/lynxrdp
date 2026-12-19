@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 lynxrdp-proto = { workspace = true }
 lynxrdp-ssh = { path = "../ssh" }
+lynxrdp-rdp = { path = "../rdp" }
 anyhow = { workspace = true }
 log = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -20,4 +21,6 @@ crossbeam-channel = { workspace = true }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_IO"] }
 
 [dev-dependencies]
+lynxrdp-rdp-testserver = { path = "../rdp-testserver" }
 tempfile = "3"
+zeroize = "1"

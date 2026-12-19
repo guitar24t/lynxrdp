@@ -87,7 +87,11 @@ impl Prompter for WindowPrompter {
     }
 
     fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool {
-        Self::ask(Kind::Confirm, &question.text()).is_some_and(|a| a.as_str() == "yes")
+        self.confirm(&question.text())
+    }
+
+    fn confirm(&self, text: &str) -> bool {
+        Self::ask(Kind::Confirm, text).is_some_and(|a| a.as_str() == "yes")
     }
 
     fn show(&self, text: &str) {
@@ -113,9 +117,13 @@ impl Prompter for TerminalPrompter {
     }
 
     fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool {
+        self.confirm(&question.text())
+    }
+
+    fn confirm(&self, text: &str) -> bool {
         // Only the word, as OpenSSH insists: "y" is too easy to type by
         // accident into a question this important.
-        let mut prompt = format!("{} (yes/no) ", question.text());
+        let mut prompt = format!("{text} (yes/no) ");
         for _ in 0..3 {
             match terminal::read_line(&prompt).as_deref().map(str::trim) {
                 Some("yes") => return true,
@@ -171,6 +179,76 @@ mod terminal {
         }
         Some(line)
     }
+}
+
+/// Remote Desktop's questions, put through the same prompters as SSH's.
+///
+/// The certificate question is a yes-or-no question in its own words; the
+/// password is a secret. Whether to remember the password is not asked here:
+/// it is a setting of the saved connection ("Remember password"), so the
+/// three prompt windows need no checkbox.
+pub struct RdpQuestions {
+    prompter: Arc<dyn Prompter>,
+    remember: bool,
+}
+
+impl RdpQuestions {
+    pub fn new(prompter: Arc<dyn Prompter>, remember: bool) -> Self {
+        Self { prompter, remember }
+    }
+}
+
+impl lynxrdp_rdp::Questions for RdpQuestions {
+    fn password(
+        &self,
+        endpoint: &str,
+        user: &str,
+        retry: bool,
+    ) -> Option<lynxrdp_rdp::PasswordQuestionAnswer> {
+        let (user, asked) = if user.is_empty() {
+            let typed = self.prompter.secret(
+                &format!("User name for Windows Remote Desktop at {endpoint}:"),
+                true,
+            )?;
+            (Some(typed.trim().to_string()), typed.trim().to_string())
+        } else {
+            (None, user.to_string())
+        };
+        let prompt = if retry {
+            format!("Windows refused that password. Password for {asked} at {endpoint}:")
+        } else {
+            format!("Windows password for {asked} at {endpoint}:")
+        };
+        let password = self.prompter.secret(&prompt, false)?;
+        Some(lynxrdp_rdp::PasswordQuestionAnswer {
+            user,
+            answer: lynxrdp_rdp::PasswordAnswer {
+                password,
+                remember: self.remember,
+            },
+        })
+    }
+
+    fn confirm_certificate(&self, details: &lynxrdp_rdp::CertificateDetails) -> bool {
+        self.prompter.confirm(&certificate_question(details))
+    }
+}
+
+/// The certificate question, in words a person can act on: what the
+/// certificate is, and where on the computer to check it.
+pub fn certificate_question(d: &lynxrdp_rdp::CertificateDetails) -> String {
+    format!(
+        "LynxRDP has not connected to the Windows computer at {} before, and nothing vouches \
+         for its Remote Desktop certificate.\n\
+         Issued to: {}\nIssued by: {}\nExpires: {}\n\
+         SHA-256 fingerprint: {}\n\
+         Thumbprint: {}\n\
+         To check it, compare the thumbprint with the one Windows shows on that computer, in \
+         Certificates (Local Computer) > Remote Desktop. Once trusted, a different certificate \
+         is refused.\n\
+         Trust this computer and connect? (yes/no)",
+        d.endpoint, d.subject, d.issuer, d.not_after, d.fingerprint, d.thumbprint
+    )
 }
 
 #[cfg(test)]

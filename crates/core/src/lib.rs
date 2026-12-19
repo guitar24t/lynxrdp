@@ -1,5 +1,6 @@
 //! The part of the LynxRDP client with no user interface: the protocol client
-//! ([`connection`]) and the way to the server ([`tunnel`]).
+//! ([`connection`]), the way to the server ([`tunnel`]), and a remote
+//! desktop of either kind, LynxRDP or Windows Remote Desktop ([`remote`]).
 //!
 //! It lives apart from the desktop client so the mobile apps can link it.
 //! Nothing here may depend on a window system, a GUI toolkit or a desktop
@@ -13,4 +14,5 @@ pub const CLIENT_NAME: &str = concat!("LynxRDP client/", env!("CARGO_PKG_VERSION
 
 pub mod connection;
 mod outbound;
+pub mod remote;
 pub mod tunnel;

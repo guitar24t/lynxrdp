@@ -25,7 +25,7 @@ use anyhow::{Context, Result};
 use eframe::egui;
 
 use crate::launch::Sessions;
-use crate::profiles::{self, Profile, Profiles};
+use crate::profiles::{self, Profile, Profiles, Protocol};
 use crate::settings::{Settings, ThemeChoice};
 use crate::theme;
 use crate::update::{self, State, Updater};
@@ -255,6 +255,7 @@ struct Editor {
     profile: Profile,
     ssh_port: String,
     remote_port: String,
+    rdp_port: String,
     identity: String,
     size: String,
     ssh_options: String,
@@ -262,6 +263,8 @@ struct Editor {
     /// A message about the field you are looking at should not be at the far
     /// edge of the window.
     problem: Option<String>,
+    /// What the last "forget" did, said under the form.
+    note: Option<String>,
 }
 
 impl Editor {
@@ -272,6 +275,7 @@ impl Editor {
                 .remote_port
                 .map(|p| p.to_string())
                 .unwrap_or_default(),
+            rdp_port: profile.rdp_port.map(|p| p.to_string()).unwrap_or_default(),
             identity: profile
                 .identity
                 .as_ref()
@@ -285,6 +289,7 @@ impl Editor {
             profile,
             original,
             problem: None,
+            note: None,
         }
     }
 
@@ -296,6 +301,7 @@ impl Editor {
         p.user = p.user.trim().to_string();
         p.ssh_port = parse_port(&self.ssh_port, "SSH port")?;
         p.remote_port = parse_port(&self.remote_port, "LynxRDP port")?;
+        p.rdp_port = parse_port(&self.rdp_port, "Remote Desktop port")?;
         p.identity = match self.identity.trim() {
             "" => None,
             text => Some(PathBuf::from(text)),
@@ -821,6 +827,14 @@ impl Launcher {
 
             Action::ManageSessions => {
                 if let Some(profile) = self.selected_profile().cloned() {
+                    if profile.is_rdp() {
+                        self.error = Some(format!(
+                            "{} is a Windows computer: it has one desktop for each account, \
+                             which Connect opens.",
+                            profile.name
+                        ));
+                        return;
+                    }
                     // The window runs ssh with this profile's host and
                     // options before anything else would look at them.
                     if let Some(problem) = profile.problem() {
@@ -1825,9 +1839,51 @@ impl Launcher {
                             );
                             ui.end_row();
 
+                            field(ui, &t, "Kind");
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut editor.profile.protocol,
+                                    Protocol::Lynx,
+                                    "LynxRDP over SSH",
+                                )
+                                .on_hover_text("A desktop on a Linux server running LynxRDP");
+                                ui.selectable_value(
+                                    &mut editor.profile.protocol,
+                                    Protocol::Rdp,
+                                    "Windows Remote Desktop",
+                                )
+                                .on_hover_text("A Windows computer's own Remote Desktop");
+                            });
+                            ui.end_row();
+
                             field(ui, &t, "Host");
                             mono(ui, &mut editor.profile.host, 320.0, "");
                             ui.end_row();
+
+                            if editor.profile.is_rdp() {
+                                field(ui, &t, "Windows account");
+                                mono(
+                                    ui,
+                                    &mut editor.profile.user,
+                                    280.0,
+                                    "user, DOMAIN\\user or me@outlook.com",
+                                );
+                                ui.end_row();
+
+                                field(ui, &t, "Port");
+                                mono(
+                                    ui,
+                                    &mut editor.rdp_port,
+                                    96.0,
+                                    &lynxrdp_rdp::DEFAULT_PORT.to_string(),
+                                );
+                                ui.end_row();
+
+                                field(ui, &t, "Screen size");
+                                mono(ui, &mut editor.size, 160.0, "follow the window");
+                                ui.end_row();
+                                return;
+                            }
 
                             field(ui, &t, "User");
                             mono(ui, &mut editor.profile.user, 200.0, "your SSH user");
@@ -1884,7 +1940,35 @@ impl Launcher {
                                 "Resize the remote screen with the window",
                             );
                             ui.checkbox(&mut editor.profile.clipboard, "Share the clipboard");
+                            if editor.profile.is_rdp() {
+                                ui.checkbox(
+                                    &mut editor.profile.sound,
+                                    "Play the computer's sound here",
+                                );
+                                ui.checkbox(
+                                    &mut editor.profile.remember_password,
+                                    "Remember the password in the system keychain",
+                                )
+                                .on_hover_text(
+                                    "Kept by the operating system's own keychain, never in a file. \
+                                     Off, the password is asked for each time.",
+                                );
+                                ui.add_space(theme::UNIT);
+                                ui.horizontal(|ui| {
+                                    if ui.button("Forget the saved password").clicked() {
+                                        editor.note = Some(forget_password(&editor.profile));
+                                    }
+                                    if ui.button("Forget this computer's certificate").clicked() {
+                                        editor.note = Some(forget_certificate(&editor.profile));
+                                    }
+                                });
+                            }
                         });
+
+                    if let Some(note) = &editor.note {
+                        ui.add_space(theme::UNIT);
+                        ui.add(egui::Label::new(note.as_str()).wrap());
+                    }
 
                     if let Some(problem) = &editor.problem {
                         ui.add_space(theme::UNIT);
@@ -2739,13 +2823,49 @@ fn one_line(
 /// The right-hand column of a row: what this connection does differently.
 fn row_detail(profile: &Profile) -> String {
     let mut parts = Vec::new();
-    if let Some(port) = profile.ssh_port {
+    if profile.is_rdp() {
+        parts.push(match profile.rdp_port {
+            Some(port) if port != lynxrdp_rdp::DEFAULT_PORT => format!("Remote Desktop :{port}"),
+            _ => "Remote Desktop".to_string(),
+        });
+    } else if let Some(port) = profile.ssh_port {
         parts.push(format!(":{port}"));
     }
     if let Some((w, h)) = profile.size {
         parts.push(format!("{w}x{h}"));
     }
     parts.join("  ")
+}
+
+/// Forget a Remote Desktop connection's remembered password.
+fn forget_password(profile: &Profile) -> String {
+    let endpoint = profile.rdp_endpoint();
+    let user = profile.user.trim();
+    if user.is_empty() {
+        return "No password is remembered without an account.".into();
+    }
+    match crate::credentials::forget_password(user, &endpoint) {
+        Ok(()) => format!("The password for {user} at {endpoint} is forgotten, if one was kept."),
+        Err(e) => format!("{e:#}"),
+    }
+}
+
+/// Forget a Windows computer's pinned certificate, so the next connection
+/// shows it and asks again.
+fn forget_certificate(profile: &Profile) -> String {
+    let endpoint = profile.rdp_endpoint();
+    let pins = match crate::connect::pins_path() {
+        Ok(path) => lynxrdp_rdp::CertificatePins::new(path),
+        Err(e) => return format!("{e:#}"),
+    };
+    match pins.forget(&endpoint) {
+        Ok(true) => format!(
+            "{endpoint}'s certificate is forgotten: the next connection shows the computer's \
+             certificate and asks whether to trust it."
+        ),
+        Ok(false) => format!("No certificate was trusted for {endpoint}."),
+        Err(e) => format!("Could not forget the certificate: {e}"),
+    }
 }
 
 /// A right-aligned form label.

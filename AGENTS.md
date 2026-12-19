@@ -355,7 +355,11 @@ not a style question.
 - **No passwords or passphrases on disk.** Saved connections hold host, user,
   port, identity *path*, and display options — never a secret. The SSH
   client asks through a `Prompter` (`crate::prompt`) each time and keeps
-  nothing. `profiles.rs` has no field for one; do not add one.
+  nothing. `profiles.rs` has no field for one; do not add one. The one
+  exception is deliberate and narrow: a Remote Desktop connection set to
+  remember its Windows password keeps it in the *system keychain*
+  (`crates/client/src/credentials.rs`), never in a file; the profile holds
+  only the `remember_password` switch.
 - **RDP certificates are refused, never argued with, too.** `crates/rdp`
   pins a Windows computer's certificate on first use (`certs.rs`) and
   refuses a different one without a prompt, exactly as `known_hosts.rs` does

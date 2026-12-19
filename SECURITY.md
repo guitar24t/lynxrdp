@@ -170,6 +170,14 @@ is not supported.
   kept in memory, wiped on drop, only for the life of the window, so a
   reconnection need not ask again. A refused password is asked for again,
   three times at most.
+* **Remembered passwords are the one exception to "no stored secrets".** A
+  saved Remote Desktop connection can be set to remember its Windows
+  password; it is off unless the user turns it on. The password is then kept
+  by the operating system's keychain -- the macOS Keychain, Windows
+  Credential Manager, the Secret Service on Linux, the Keychain behind
+  Face ID or Touch ID on iOS -- under the account and `host:port`, and never
+  in a file of LynxRDP's. It is stored only after it signs in, replaced when
+  a new one signs in, and removed with **Forget the saved password**.
 * **Clipboard text** is the only clipboard format exchanged, and only when
   the connection allows it. Files, drives, printers and smart cards are not
   redirected; the device redirection channel is opened with no devices,

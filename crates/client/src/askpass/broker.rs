@@ -82,7 +82,11 @@ impl Prompter for BrokerPrompter {
     }
 
     fn confirm_host_key(&self, question: &HostKeyQuestion) -> bool {
-        self.ask(question.text(), Kind::Confirm).as_deref() == Some(YES)
+        self.confirm(&question.text())
+    }
+
+    fn confirm(&self, text: &str) -> bool {
+        self.ask(text.to_string(), Kind::Confirm).as_deref() == Some(YES)
     }
 }
 
