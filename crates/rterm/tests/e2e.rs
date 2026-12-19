@@ -32,7 +32,7 @@ fn read_until(pty: &PtyChannel, want: &str) -> (bool, String) {
                     return (true, String::from_utf8_lossy(&seen).into_owned());
                 }
             }
-            Ok(PtyEvent::Closed) => break,
+            Ok(PtyEvent::Closed | PtyEvent::Lost) => break,
             Ok(_) | Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(_) => break,
         }
@@ -46,8 +46,8 @@ fn until_closed(pty: &PtyChannel) -> Vec<PtyEvent> {
     let mut events = Vec::new();
     while Instant::now() < deadline {
         match pty.events().recv_timeout(Duration::from_millis(100)) {
-            Ok(PtyEvent::Closed) => {
-                events.push(PtyEvent::Closed);
+            Ok(end @ (PtyEvent::Closed | PtyEvent::Lost)) => {
+                events.push(end);
                 break;
             }
             Ok(PtyEvent::Output(_)) => {}

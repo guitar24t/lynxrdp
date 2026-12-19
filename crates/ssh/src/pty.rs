@@ -24,8 +24,13 @@ pub enum PtyEvent {
     Exited(u32),
     /// The server would not start it, or give it a terminal.
     Refused,
-    /// The channel is closed; nothing follows.
+    /// The host closed the channel: the program is over, or was never
+    /// started. Nothing follows.
     Closed,
+    /// The connection ended with the channel still open: the network, or
+    /// the server, went away, and the program may still be running.
+    /// Nothing follows.
+    Lost,
 }
 
 enum Command {
@@ -128,14 +133,18 @@ impl Session {
                         Some(ChannelMsg::Failure) => {
                             let _ = events_tx.send(PtyEvent::Refused);
                         }
-                        Some(ChannelMsg::Close) | None => break,
+                        Some(ChannelMsg::Close) => {
+                            let _ = events_tx.send(PtyEvent::Closed);
+                            return;
+                        }
+                        None => break,
                         Some(_) => {}
                     },
                     command = commands_rx.recv(), if listening => match command {
+                        // A write that fails is a connection that has gone;
+                        // the read side says so next.
                         Some(Command::Write(data)) => {
-                            if write.data(&data[..]).await.is_err() {
-                                break;
-                            }
+                            let _ = write.data(&data[..]).await;
                         }
                         Some(Command::Resize { cols, rows }) => {
                             let _ = write
@@ -152,7 +161,7 @@ impl Session {
                     },
                 }
             }
-            let _ = events_tx.send(PtyEvent::Closed);
+            let _ = events_tx.send(PtyEvent::Lost);
         });
         Ok(PtyChannel { events, commands })
     }

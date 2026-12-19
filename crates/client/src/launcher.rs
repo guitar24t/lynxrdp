@@ -259,6 +259,7 @@ struct Editor {
     vnc_port: String,
     identity: String,
     size: String,
+    font_size: String,
     ssh_options: String,
     /// The last refusal, shown under the form as well as on the status line.
     /// A message about the field you are looking at should not be at the far
@@ -288,6 +289,7 @@ impl Editor {
                 .map(|(w, h)| format!("{w}x{h}"))
                 .unwrap_or_default(),
             ssh_options: profile.ssh_options.join("\n"),
+            font_size: profile.font_size.map(|p| p.to_string()).unwrap_or_default(),
             profile,
             original,
             problem: None,
@@ -310,6 +312,13 @@ impl Editor {
             text => Some(PathBuf::from(text)),
         };
         p.size = parse_size(&self.size)?;
+        p.font_size = match self.font_size.trim() {
+            "" => None,
+            text => match text.parse::<u8>() {
+                Ok(points) if (6..=48).contains(&points) => Some(points),
+                _ => return Err("The text size must be a whole number of points, 6 to 48.".into()),
+            },
+        };
         p.ssh_options = self
             .ssh_options
             .lines()
@@ -843,6 +852,18 @@ impl Launcher {
                             "{} is a VNC server: it shows the one desktop it has, which \
                              Connect opens.",
                             profile.name
+                        ));
+                        return;
+                    }
+                    if profile.is_terminal() {
+                        self.error = Some(format!(
+                            "{} is a terminal: Connect opens it{}.",
+                            profile.name,
+                            if profile.rterm {
+                                ", and lists the host's rterm sessions to choose from"
+                            } else {
+                                ""
+                            }
                         ));
                         return;
                     }
@@ -1873,6 +1894,15 @@ impl Launcher {
                                     "A Mac's Screen Sharing, signed in to with its account, or \
                                      any VNC server with its password",
                                 );
+                                ui.selectable_value(
+                                    &mut editor.profile.protocol,
+                                    Protocol::Terminal,
+                                    "SSH terminal",
+                                )
+                                .on_hover_text(
+                                    "A terminal on the host: its shell, or an rterm session \
+                                     that keeps running when you disconnect",
+                                );
                             });
                             ui.end_row();
 
@@ -1971,6 +2001,35 @@ impl Launcher {
                             );
                             ui.end_row();
 
+                            if editor.profile.is_terminal() {
+                                field(ui, &t, "rterm");
+                                ui.checkbox(&mut editor.profile.rterm, "Use rterm sessions")
+                                    .on_hover_text(
+                                        "List the host's rterm sessions when connecting and \
+                                         attach to one, or start one: it keeps running when you \
+                                         disconnect, and reconnecting picks it up again. Needs \
+                                         rterm on the host.",
+                                    );
+                                ui.end_row();
+
+                                field(ui, &t, "Text size");
+                                mono(ui, &mut editor.font_size, 96.0, "13");
+                                ui.end_row();
+
+                                field(ui, &t, "SSH options");
+                                ui.add_sized(
+                                    [400.0, 3.0 * theme::CONTROL_HEIGHT],
+                                    egui::TextEdit::multiline(&mut editor.ssh_options)
+                                        .font(egui::TextStyle::Monospace)
+                                        .hint_text(
+                                            "one per line, without the -o: ProxyJump=bastion",
+                                        )
+                                        .desired_rows(3),
+                                );
+                                ui.end_row();
+                                return;
+                            }
+
                             field(ui, &t, "Screen size");
                             mono(ui, &mut editor.size, 160.0, "1920x1080");
                             ui.end_row();
@@ -2004,11 +2063,20 @@ impl Launcher {
                             ui.label(egui::RichText::new("Session").small().color(t.text_dim));
                             ui.add_space(theme::UNIT);
                             ui.checkbox(&mut editor.profile.fullscreen, "Start fullscreen");
-                            ui.checkbox(
-                                &mut editor.profile.dynamic_resize,
-                                "Resize the remote screen with the window",
-                            );
-                            ui.checkbox(&mut editor.profile.clipboard, "Share the clipboard");
+                            if editor.profile.is_terminal() {
+                                ui.checkbox(&mut editor.profile.clipboard, "Share the clipboard")
+                                    .on_hover_text(
+                                        "Paste into the terminal, and let programs on the host \
+                                         copy to this computer's clipboard, as rterm and vim \
+                                         do. Off, neither.",
+                                    );
+                            } else {
+                                ui.checkbox(
+                                    &mut editor.profile.dynamic_resize,
+                                    "Resize the remote screen with the window",
+                                );
+                                ui.checkbox(&mut editor.profile.clipboard, "Share the clipboard");
+                            }
                             if editor.profile.is_vnc() {
                                 ui.checkbox(
                                     &mut editor.profile.remember_password,
@@ -2919,6 +2987,12 @@ fn row_detail(profile: &Profile) -> String {
         if profile.through_ssh {
             parts.push("through SSH".to_string());
         }
+    } else if profile.is_terminal() {
+        parts.push(if profile.rterm { "rterm" } else { "Terminal" }.to_string());
+        if let Some(port) = profile.ssh_port {
+            parts.push(format!(":{port}"));
+        }
+        return parts.join("  ");
     } else if let Some(port) = profile.ssh_port {
         parts.push(format!(":{port}"));
     }

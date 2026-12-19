@@ -112,6 +112,20 @@ struct Args {
     /// SSH (--vnc): encrypted, where VNC on its own is not.
     #[arg(long, requires = "vnc")]
     through_ssh: bool,
+    /// Open a terminal on the host over SSH instead: its login shell, or
+    /// with --rterm an rterm session. The destination is [user@]host[:port].
+    #[arg(long, conflicts_with_all = ["rdp", "vnc"])]
+    terminal: bool,
+    /// List the host's rterm sessions and attach to one (--terminal).
+    #[arg(long, requires = "terminal")]
+    rterm: bool,
+    /// The rterm session to attach to, started if there is none of that
+    /// name, rather than asking (--terminal --rterm).
+    #[arg(long, requires = "rterm")]
+    session: Option<String>,
+    /// The terminal's text size in points (--terminal); 13 unless given.
+    #[arg(long, requires = "terminal", value_parser = clap::value_parser!(u8).range(6..=48))]
+    font_size: Option<u8>,
 }
 
 /// File transfer subcommands. Each opens the same SSH tunnel the desktop
@@ -301,6 +315,44 @@ fn run_rdp(args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// A terminal on a host over SSH, in a session window.
+fn run_terminal(args: &Args) -> Result<()> {
+    let Some(destination) = &args.destination else {
+        bail!("--terminal needs the host to connect to: [user@]host[:port]");
+    };
+    let cfg = tunnel_config(args, destination)?;
+    let host = cfg.target()?.host;
+    let mut dialer = lynxrdp_client::connect::terminal_dialer(
+        &cfg,
+        args.rterm,
+        args.session.clone(),
+        args.font_size,
+        Duration::from_secs(args.tunnel_timeout),
+    )?;
+    let (_waker, slot) = lynxrdp_client::app::make_waker();
+    let remote = dialer
+        .dial(Some(lynxrdp_client::app::shared_waker_for(&slot)))
+        .with_context(|| format!("opening a terminal on {host}"))?;
+    log::info!("opened {}", remote.info().server_name);
+    let app_opts = AppOptions {
+        fullscreen: args.fullscreen,
+        title: remote.info().server_name.clone(),
+        dynamic_resize: true,
+        clipboard: !args.no_clipboard,
+        // Text is drawn at the display's own pixels: nothing to magnify.
+        scale: Some(1),
+        fit: false,
+    };
+    let session = Session {
+        dialer: Some(dialer),
+        waker: slot,
+    };
+    if let Some(reason) = App::run(remote, app_opts, session)? {
+        log::info!("session closed: {reason}");
+    }
+    Ok(())
+}
+
 /// A VNC server, in a session window: directly, or through SSH.
 fn run_vnc(args: &Args) -> Result<()> {
     let Some(destination) = &args.destination else {
@@ -376,6 +428,9 @@ fn run() -> Result<()> {
     }
     if args.vnc {
         return run_vnc(&args);
+    }
+    if args.terminal {
+        return run_terminal(&args);
     }
     if args.user.is_some() || args.remember_password {
         bail!("--user and --remember-password are for --rdp and --vnc: a LynxRDP session's user goes in the destination, user@host");

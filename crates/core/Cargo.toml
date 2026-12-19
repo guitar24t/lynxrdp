@@ -13,6 +13,8 @@ lynxrdp-proto = { workspace = true }
 lynxrdp-ssh = { path = "../ssh" }
 lynxrdp-rdp = { path = "../rdp" }
 lynxrdp-vnc = { path = "../vnc" }
+lynxrdp-term = { path = "../term" }
+lynxrdp-rterm = { path = "../rterm" }
 anyhow = { workspace = true }
 log = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -22,6 +24,7 @@ crossbeam-channel = { workspace = true }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_IO"] }
 
 [dev-dependencies]
+lynxrdp-test-sshd = { path = "../test-sshd" }
 lynxrdp-rdp-testserver = { path = "../rdp-testserver" }
 lynxrdp-vnc-testserver = { path = "../vnc-testserver" }
 tempfile = "3"

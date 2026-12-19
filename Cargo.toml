@@ -12,6 +12,7 @@ members = [
     "crates/vnc",
     "crates/vnc-testserver",
     "crates/rterm",
+    "crates/term",
     "crates/test-sshd",
     "crates/core",
     "crates/mobile",

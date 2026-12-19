@@ -448,6 +448,42 @@ window. A server that can resize -- TigerVNC and other Linux servers --
 follows the window instead. Clipboard text is shared both ways (plain ASCII
 to the server), and **Ctrl+Alt+Del** goes as its three keys.
 
+### Terminals over SSH, and rterm sessions
+
+A connection can be a terminal instead of a desktop: choose **SSH terminal**
+as its kind, or on the command line:
+
+```sh
+lynxrdp --terminal rob@build-box               # its login shell
+lynxrdp --terminal rob@build-box --rterm       # pick an rterm session
+lynxrdp --terminal rob@build-box --rterm --session main   # attach to "main"
+```
+
+It is the same SSH connection a LynxRDP desktop makes -- the same keys,
+`~/.ssh/config`, host key checks and questions -- and nothing has to be
+installed on the host. The terminal is drawn in a LynxRDP window, which
+follows the window's size; colours, the mouse in programs that use it, and
+scrollback (the wheel, or Shift with Page Up and Down) all work as in any
+terminal.
+
+With **Use rterm sessions** (`--rterm`), connecting lists the host's
+[Rob Terminal](https://github.com/guitar24t/rterm) sessions to attach to, or
+starts a new one. An rterm session keeps running when the window closes or
+the network drops: reconnecting attaches to it again, as it was.
+**Ctrl+\\** detaches and leaves it running. A host without rterm says so,
+and offers a plain shell instead.
+
+| | macOS | Windows and Linux |
+| --- | --- | --- |
+| Copy the selection | Cmd+C | Ctrl+Shift+C |
+| Paste | Cmd+V | Ctrl+Shift+V |
+| Larger, smaller, usual text | Cmd+=, Cmd+-, Cmd+0 | Ctrl+Shift+=, -, 0 |
+
+Drag to select; a program that uses the mouse gets it, and Shift-drag selects
+anyway. A program on the host can copy to this computer's clipboard (OSC 52,
+as rterm, tmux and vim do) unless the connection's **Share the clipboard**
+is off. Copying files to a terminal is not supported yet.
+
 ## Managing running desktops
 
 Select a saved connection and choose **Connection > Running Desktops**.
@@ -716,6 +752,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | `crates/mobile` | The mobile apps' core, exported to Swift with UniFFI: a remote desktop session, keys, and the key table for hardware keyboards. |
 | `crates/rdp`, `crates/vnc` | The Windows Remote Desktop and VNC clients, with no UI, and their test servers (`crates/rdp-testserver`, `crates/vnc-testserver`). |
 | `crates/rterm` | rterm-connect for LynxRDP: a host's Rob Terminal sessions listed over SSH, and the command that attaches to one. |
+| `crates/term` | The desktop client's terminal: an emulator (alacritty_terminal) drawn into a framebuffer, so a terminal is shown by the same window as a desktop. |
 | `crates/ssh` | The built-in SSH client the client connects through: host key checks against `known_hosts`, authentication, `~/.ssh/config`, forwarding. No UI; shared with the mobile apps. |
 | `crates/filecopy` | Clipboard file offers whose contents are fetched only when something reads them: FUSE on Linux, `IDataObject` on Windows, a loopback WebDAV mount on macOS. Used by both sides. |
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |
@@ -733,8 +770,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works and
 
 MIT.
 
-The client includes IronRDP (MIT or Apache-2.0), symphonia's AAC decoder
-(MPL-2.0) and, on Linux, Cisco's OpenH264 (BSD-2-Clause), which the client
+The client includes IronRDP (MIT or Apache-2.0), alacritty_terminal
+(Apache-2.0), the Hack font (MIT, with the Bitstream Vera licence) and
+Noto Emoji (OFL-1.1) by way of egui, symphonia's AAC decoder (MPL-2.0) and, on Linux, Cisco's OpenH264 (BSD-2-Clause), which the client
 builds from source. Cisco's H.264 patent licence covers only the OpenH264
 binaries Cisco itself distributes, not a build like this one; on Windows and
 Apple platforms H.264 is decoded by the operating system instead.

@@ -49,6 +49,7 @@ impl WindowPrompter {
                 match kind {
                     Kind::Confirm => "confirm",
                     Kind::Secret => "secret",
+                    Kind::Choose => "choose",
                 },
             )
             .stdin(Stdio::null())
@@ -94,6 +95,15 @@ impl Prompter for WindowPrompter {
         Self::ask(Kind::Confirm, text).is_some_and(|a| a.as_str() == "yes")
     }
 
+    fn choose(&self, question: &str, choices: &[String]) -> Option<usize> {
+        let answer = Self::ask(Kind::Choose, &askpass::choice_prompt(question, choices))?;
+        answer
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&i: &usize| i < choices.len())
+    }
+
     fn show(&self, text: &str) {
         // A banner is information, not a question: it goes to the session's
         // log rather than into a window the user would have to dismiss on
@@ -132,6 +142,22 @@ impl Prompter for TerminalPrompter {
             }
         }
         false
+    }
+
+    fn choose(&self, question: &str, choices: &[String]) -> Option<usize> {
+        println!("{question}");
+        for (i, choice) in choices.iter().enumerate() {
+            println!("  {}  {choice}", i + 1);
+        }
+        let prompt = format!("Choose 1-{}: ", choices.len());
+        for _ in 0..3 {
+            let line = terminal::read_line(&prompt)?;
+            match line.trim().parse::<usize>() {
+                Ok(n) if (1..=choices.len()).contains(&n) => return Some(n - 1),
+                _ => println!("Type a number from 1 to {}.", choices.len()),
+            }
+        }
+        None
     }
 
     fn show(&self, text: &str) {

@@ -115,3 +115,33 @@ pub fn pins_path() -> anyhow::Result<std::path::PathBuf> {
     let connections = crate::profiles::Profiles::default_path()?;
     Ok(connections.with_file_name("rdp_hosts"))
 }
+
+/// How to open a terminal on `cfg`'s host: its shell, or with `rterm` an
+/// rterm session -- `session` if given, else asked when connecting.
+pub fn terminal_dialer(
+    cfg: &crate::tunnel::TunnelConfig,
+    rterm: bool,
+    session: Option<String>,
+    font_points: Option<u8>,
+    timeout: std::time::Duration,
+) -> anyhow::Result<Dialer> {
+    use crate::terminal::{Program, TerminalDialer, DEFAULT_FONT_POINTS};
+    if let Some(name) = &session {
+        lynxrdp_rterm::validate_name(name).map_err(anyhow::Error::msg)?;
+    }
+    let program = if rterm {
+        Program::Rterm {
+            rterm: lynxrdp_rterm::Rterm::default(),
+            session,
+        }
+    } else {
+        Program::Shell
+    };
+    Ok(Dialer::Terminal(Box::new(TerminalDialer {
+        target: Box::new(cfg.target()?),
+        prompter: cfg.prompter.clone(),
+        program,
+        font_points: font_points.map_or(DEFAULT_FONT_POINTS, f32::from),
+        timeout,
+    })))
+}

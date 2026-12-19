@@ -58,6 +58,14 @@ pub trait Prompter: Send + Sync {
         false
     }
 
+    /// Pick one of `choices`, which `question` explains: the index chosen,
+    /// or `None` to cancel. The default cannot ask, and so cancels -- as
+    /// [`Prompter::confirm`] says no.
+    fn choose(&self, question: &str, choices: &[String]) -> Option<usize> {
+        let _ = (question, choices);
+        None
+    }
+
     /// Text the server wants shown: a pre-login banner, or the instructions
     /// that come with keyboard-interactive prompts. Ignoring it is allowed.
     fn show(&self, text: &str) {

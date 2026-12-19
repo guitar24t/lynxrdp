@@ -79,6 +79,8 @@ pub enum Protocol {
     Rdp,
     /// A VNC server: a Mac's Screen Sharing, or any other.
     Vnc,
+    /// A terminal over SSH: a shell, or an rterm session.
+    Terminal,
 }
 
 impl Protocol {
@@ -160,6 +162,13 @@ pub struct Profile {
     /// than over a connection of its own, which VNC does not encrypt.
     #[serde(skip_serializing_if = "is_false")]
     pub through_ssh: bool,
+    /// A terminal connection lists the host's rterm sessions and attaches
+    /// to one, rather than opening a plain shell.
+    #[serde(skip_serializing_if = "is_false")]
+    pub rterm: bool,
+    /// A terminal's text size, in points. `None` is 13.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<u8>,
 }
 
 impl Profile {
@@ -183,6 +192,10 @@ impl Profile {
 
     pub fn is_vnc(&self) -> bool {
         self.protocol == Protocol::Vnc
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        self.protocol == Protocol::Terminal
     }
 
     /// The VNC server, as its password is remembered: `vnc://host:port`,
@@ -331,6 +344,16 @@ impl Profile {
             return self.vnc_args();
         }
         let mut args = vec![self.destination()];
+        if self.is_terminal() {
+            args.insert(0, "--terminal".into());
+            if self.rterm {
+                args.push("--rterm".into());
+            }
+            if let Some(points) = self.font_size {
+                args.push("--font-size".into());
+                args.push(points.to_string());
+            }
+        }
         if let Some(port) = self.ssh_port {
             args.push("--port".into());
             args.push(port.to_string());
@@ -343,22 +366,25 @@ impl Profile {
             args.push("--ssh-option".into());
             args.push(option.clone());
         }
-        if let Some(port) = self.remote_port {
+        if let Some(port) = self.remote_port.filter(|_| !self.is_terminal()) {
             args.push("--remote-port".into());
             args.push(port.to_string());
         }
-        if let Some((w, h)) = self.size {
+        // A terminal is as big as its window, in characters at the size the
+        // text is: there is no screen size to ask for or to magnify.
+        let desktop = !self.is_terminal();
+        if let Some((w, h)) = self.size.filter(|_| desktop) {
             args.push("--size".into());
             args.push(format!("{w}x{h}"));
         }
-        if let Some(scale) = self.scale {
+        if let Some(scale) = self.scale.filter(|_| desktop) {
             args.push("--scale".into());
             args.push(scale.to_string());
         }
         if self.fullscreen {
             args.push("--fullscreen".into());
         }
-        if !self.dynamic_resize {
+        if !self.dynamic_resize && desktop {
             args.push("--no-dynamic-resize".into());
         }
         if !self.clipboard {
@@ -825,6 +851,36 @@ mod tests {
 
         p.vnc_port = Some(0);
         assert!(p.problem().is_some());
+    }
+
+    #[test]
+    fn a_terminal_connection_starts_with_terminal_and_its_settings() {
+        let mut p = Profile::new("box");
+        p.protocol = Protocol::Terminal;
+        p.host = "box.local".into();
+        p.user = "rob".into();
+        p.ssh_port = Some(2222);
+        p.rterm = true;
+        p.font_size = Some(15);
+        assert_eq!(p.problem(), None);
+        assert_eq!(
+            p.args(),
+            [
+                "--terminal",
+                "rob@box.local",
+                "--rterm",
+                "--font-size",
+                "15",
+                "--port",
+                "2222"
+            ]
+        );
+        let store = Profiles {
+            items: vec![p.clone()],
+        };
+        let text = store.to_toml();
+        assert!(text.contains("protocol = \"terminal\""), "{text}");
+        assert_eq!(Profiles::from_toml(&text).unwrap().items, [p]);
     }
 
     #[test]

@@ -174,18 +174,20 @@ impl Desktop {
 /// The way to a profile's server. No I/O: the SSH connection is made on
 /// `connect`.
 fn endpoint_for(profile: &Profile) -> Endpoint {
+    Endpoint::ssh(tunnel_config_for(profile), Duration::from_secs(120))
+}
+
+/// A profile's SSH settings.
+fn tunnel_config_for(profile: &Profile) -> crate::tunnel::TunnelConfig {
     use crate::tunnel::{RemoteTarget, TunnelConfig};
-    Endpoint::ssh(
-        TunnelConfig {
-            destination: profile.destination(),
-            ssh_port: profile.ssh_port,
-            identity: profile.identity.clone(),
-            options: profile.ssh_options.clone(),
-            remote: RemoteTarget::Port(profile.remote_port.unwrap_or(lynxrdp_proto::DEFAULT_PORT)),
-            prompter: crate::prompt::prompter(),
-        },
-        Duration::from_secs(120),
-    )
+    TunnelConfig {
+        destination: profile.destination(),
+        ssh_port: profile.ssh_port,
+        identity: profile.identity.clone(),
+        options: profile.ssh_options.clone(),
+        remote: RemoteTarget::Port(profile.remote_port.unwrap_or(lynxrdp_proto::DEFAULT_PORT)),
+        prompter: crate::prompt::prompter(),
+    }
 }
 
 fn connect_profile(
@@ -193,7 +195,15 @@ fn connect_profile(
     endpoint: Endpoint,
     proxy: &EventLoopProxy<Wake>,
 ) -> Result<Connected> {
-    let mut dialer = if profile.is_vnc() {
+    let mut dialer = if profile.is_terminal() {
+        crate::connect::terminal_dialer(
+            &tunnel_config_for(profile),
+            profile.rterm,
+            None,
+            profile.font_size,
+            Duration::from_secs(120),
+        )?
+    } else if profile.is_vnc() {
         let port = profile.vnc_port.unwrap_or(lynxrdp_vnc::DEFAULT_PORT);
         let ssh = profile.through_ssh.then(|| crate::tunnel::TunnelConfig {
             destination: profile.destination(),
@@ -241,17 +251,21 @@ fn connect_profile(
         &profile.vnc_endpoint(),
     );
     let mac = remote.vnc_client().is_some_and(|c| c.is_mac());
+    let title = match remote.terminal().and_then(|t| t.rterm_session()) {
+        Some(name) => format!("{} — rterm {name}", profile.name),
+        None => profile.name.clone(),
+    };
     Ok((
         remote,
         AppOptions {
-            title: profile.name.clone(),
+            title,
             fullscreen: profile.fullscreen,
-            dynamic_resize: profile.dynamic_resize,
+            dynamic_resize: profile.dynamic_resize || profile.is_terminal(),
             clipboard: profile.clipboard,
             // A Windows desktop is drawn at the display's own resolution,
             // with Windows scaling it, and a Mac's screen comes at its own
             // pixels: neither is magnified.
-            scale: if profile.is_rdp() || mac {
+            scale: if profile.is_rdp() || mac || profile.is_terminal() {
                 Some(1)
             } else {
                 profile.scale

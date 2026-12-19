@@ -88,6 +88,15 @@ impl Prompter for BrokerPrompter {
     fn confirm(&self, text: &str) -> bool {
         self.ask(text.to_string(), Kind::Confirm).as_deref() == Some(YES)
     }
+
+    fn choose(&self, question: &str, choices: &[String]) -> Option<usize> {
+        let answer = self.ask(super::choice_prompt(question, choices), Kind::Choose)?;
+        answer
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&i: &usize| i < choices.len())
+    }
 }
 
 pub struct Broker {

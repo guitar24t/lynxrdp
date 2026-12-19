@@ -48,6 +48,31 @@ pub enum Kind {
     Secret,
     /// A yes-or-no question, which is very nearly always the host key one.
     Confirm,
+    /// One of several: the question, then each choice, separated by
+    /// [`CHOICE_SEPARATOR`] in the one prompt the helper is given.
+    Choose,
+}
+
+/// What separates a [`Kind::Choose`] question from its choices, and them
+/// from each other: ASCII's unit separator, which no question or choice
+/// holds.
+pub const CHOICE_SEPARATOR: char = '\u{1f}';
+
+/// A question and its choices, as one prompt for [`Kind::Choose`].
+pub fn choice_prompt(question: &str, choices: &[String]) -> String {
+    let mut prompt = question.replace(CHOICE_SEPARATOR, " ");
+    for choice in choices {
+        prompt.push(CHOICE_SEPARATOR);
+        prompt.push_str(&choice.replace(CHOICE_SEPARATOR, " "));
+    }
+    prompt
+}
+
+/// The question and its choices back out of a [`Kind::Choose`] prompt.
+fn split_choices(prompt: &str) -> (&str, Vec<&str>) {
+    let mut parts = prompt.split(CHOICE_SEPARATOR);
+    let question = parts.next().unwrap_or_default();
+    (question, parts.collect())
 }
 
 /// What `ssh` wants back for a [`Kind::Confirm`]. It matches on the word, not
@@ -91,6 +116,7 @@ pub fn run_if_helper() -> Option<i32> {
     let prompt = helper_prompt(std::env::var_os(HELPER_MARKER), std::env::args_os())?;
     let kind = match std::env::var(KIND_ENV).as_deref() {
         Ok("confirm") => Kind::Confirm,
+        Ok("choose") => Kind::Choose,
         Ok(_) => Kind::Secret,
         Err(_) => classify(&prompt),
     };
@@ -248,10 +274,12 @@ fn ask(prompt: &str, kind: Kind) -> Option<String> {
 /// both at the same height means one is mostly empty and the other scrolls
 /// for no reason.
 fn height_for(prompt: &str, kind: Kind) -> f32 {
-    let lines = prompt.lines().count().clamp(1, 8) as f32;
+    let (question, choices) = split_choices(prompt);
+    let lines = question.lines().count().clamp(1, 8) as f32;
     let chrome = match kind {
         Kind::Confirm => 96.0,
         Kind::Secret => 128.0,
+        Kind::Choose => 96.0 + choices.len().min(10) as f32 * 34.0,
     };
     chrome + lines * 20.0
 }
@@ -368,10 +396,27 @@ impl Ask {
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
             .show(ui, |ui| {
+                let (question, choices) = split_choices(&self.prompt);
+                let (question, choices): (String, Vec<String>) = (
+                    question.to_string(),
+                    choices.into_iter().map(str::to_string).collect(),
+                );
                 ui.add(
-                    egui::Label::new(egui::RichText::new(&self.prompt).monospace().color(t.text))
+                    egui::Label::new(egui::RichText::new(&question).monospace().color(t.text))
                         .wrap(),
                 );
+                if self.kind == Kind::Choose {
+                    ui.add_space(theme::UNIT);
+                    for (i, choice) in choices.iter().enumerate() {
+                        let button = egui::Button::new(
+                            egui::RichText::new(choice).monospace().color(t.text),
+                        )
+                        .min_size(egui::vec2(ui.available_width(), theme::CONTROL_HEIGHT));
+                        if ui.add(button).clicked() {
+                            self.finish(ui.ctx(), Some(i.to_string()));
+                        }
+                    }
+                }
                 if self.kind == Kind::Secret {
                     ui.add_space(2.0 * theme::UNIT);
                     let field = ui.add_sized(
@@ -414,6 +459,11 @@ impl Ask {
                         let secret = std::mem::take(&mut self.secret);
                         self.finish(ui.ctx(), Some(secret));
                     }
+                    if ui.button("Cancel").clicked() {
+                        self.finish(ui.ctx(), None);
+                    }
+                }
+                Kind::Choose => {
                     if ui.button("Cancel").clicked() {
                         self.finish(ui.ctx(), None);
                     }
@@ -509,6 +559,23 @@ mod tests {
             assert!(!undoer.has_undo(&typed));
             assert!(!undoer.has_undo(&(CCursorRange::default(), String::new())));
         }
+    }
+
+    #[test]
+    fn a_choice_travels_as_one_prompt_and_comes_apart_again() {
+        let choices = vec!["main  detached  3h".to_string(), "New session".to_string()];
+        let prompt = choice_prompt("rterm sessions on pc:", &choices);
+        assert_eq!(
+            split_choices(&prompt),
+            (
+                "rterm sessions on pc:",
+                vec!["main  detached  3h", "New session"]
+            )
+        );
+        assert!(
+            height_for(&prompt, Kind::Choose) > height_for("rterm sessions on pc:", Kind::Choose),
+            "taller for its choices"
+        );
     }
 
     #[test]

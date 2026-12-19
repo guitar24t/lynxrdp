@@ -1,0 +1,19 @@
+[package]
+name = "lynxrdp-term"
+description = "LynxRDP's terminal: a terminal emulator drawn into a framebuffer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+lynxrdp-proto = { workspace = true }
+# The emulator (Apache-2.0), the one Rob Terminal uses.
+alacritty_terminal = "0.26"
+# Glyphs: ab_glyph, which egui uses too, and egui's own monospace font, Hack.
+ab_glyph = "0.2"
+epaint_default_fonts = "0.31"
+# How many cells a character takes, as the emulator counts them.
+unicode-width = "0.2"
