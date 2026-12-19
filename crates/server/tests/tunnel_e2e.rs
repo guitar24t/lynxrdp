@@ -288,6 +288,17 @@ impl lynxrdp_mobile::Questions for NoQuestions {
         false
     }
     fn show(&self, _text: String) {}
+    fn confirm_certificate(&self, _certificate: lynxrdp_mobile::Certificate) -> bool {
+        false
+    }
+    fn password(
+        &self,
+        _endpoint: String,
+        _user: String,
+        _retry: bool,
+    ) -> Option<lynxrdp_mobile::PasswordReply> {
+        None
+    }
 }
 
 /// The mobile apps' core, exactly as the iOS app drives it -- a key held in
@@ -310,6 +321,7 @@ fn the_mobile_core_reaches_a_real_session() {
     let (_session, session_port) = start_session();
     let app = tempfile::tempdir().unwrap();
     let settings = lynxrdp_mobile::ConnectionSettings {
+        protocol: lynxrdp_mobile::Protocol::Lynx,
         host: "127.0.0.1".into(),
         user: current_user(),
         ssh_port: Some(sshd.port),
@@ -318,6 +330,11 @@ fn the_mobile_core_reaches_a_real_session() {
         width: None,
         height: None,
         known_hosts_path: app.path().join("known_hosts").display().to_string(),
+        rdp_port: None,
+        password: None,
+        scale: 100,
+        sound: false,
+        pins_path: app.path().join("rdp_hosts").display().to_string(),
     };
     let identity = lynxrdp_mobile::Identity {
         private_key: std::fs::read_to_string(&sshd.key).unwrap(),
