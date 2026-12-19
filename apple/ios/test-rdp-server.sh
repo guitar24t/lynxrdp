@@ -23,9 +23,17 @@ for runtime, devices in json.load(sys.stdin)["devices"].items():
             if d["name"].startswith("iPhone"):
                 print(d["udid"]); sys.exit()
 sys.exit("no iPhone simulator")')}"
-shots="$here/build/rdp-test-screenshots"
+# Screenshots and the result bundle go to the system's temporary folder:
+# the simulator's test runner, and xcodebuild collecting logs into the
+# bundle, stall writing to an external volume -- where this repository may
+# be -- waiting on macOS's permission for removable volumes. One of each,
+# replaced every run.
+out="${TMPDIR:-/tmp}/lynxrdp-ui-tests"
+mkdir -p "$out"
+shots="$out/rdp-screenshots"
+result="$out/rdp.xcresult"
 log="$here/build/rdp-test-server.log"
-rm -rf "$shots" && mkdir -p "$shots"
+rm -rf "$shots" "$result" && mkdir -p "$shots"
 
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 (cd "$root" && cargo build -q -p lynxrdp-rdp-testserver)
@@ -40,7 +48,7 @@ xcodegen generate --quiet
 TEST_RUNNER_LYNXRDP_TEST_RDP_PORT="$port" \
 TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
     xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
-        -destination "id=$device" -derivedDataPath build/dd \
+        -destination "id=$device" -derivedDataPath build/dd -resultBundlePath "$result" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
         -only-testing:LynxRDPUITests/ConnectToWindowsTests
 
