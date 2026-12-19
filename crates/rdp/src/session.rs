@@ -170,8 +170,13 @@ impl RdpClient {
                             // The session sizes the framebuffer: before
                             // `connect` returns, so its caller's first look
                             // at the size is the desktop's.
-                            let session =
-                                Session::new(connected, task_shared, report_tx, target.clipboard);
+                            let session = Session::new(
+                                connected,
+                                task_shared,
+                                report_tx,
+                                target.clipboard,
+                                target.scale,
+                            );
                             let _ = ready_tx.send(Ok(signed_in));
                             session.run(command_rx).await;
                         }
@@ -630,6 +635,12 @@ struct Session {
     notes: Arc<Mutex<Vec<Note>>>,
     clipboard: bool,
     local_text: Option<String>,
+    /// The latest size asked for, held until Display Control is up: Windows
+    /// opens that channel a moment after sign-in, and a window or screen
+    /// asks for its size at once.
+    pending_resize: Option<(u32, u32, u32)>,
+    /// The scale the desktop was last asked for at.
+    scale: u32,
     shared: Arc<Shared>,
     reports: Sender<Report>,
 }
@@ -640,6 +651,7 @@ impl Session {
         shared: Arc<Shared>,
         reports: Sender<Report>,
         clipboard: bool,
+        scale: u32,
     ) -> Self {
         let Connected { framed, result, .. } = connected;
         let size = result.desktop_size;
@@ -682,6 +694,8 @@ impl Session {
             notes,
             clipboard,
             local_text: None,
+            pending_resize: None,
+            scale,
             shared,
             reports,
         };
@@ -716,6 +730,7 @@ impl Session {
                         return Ok(reason);
                     }
                     self.clipboard_notes().await?;
+                    self.resize_if_ready().await?;
                 }
                 command = commands.recv() => match command {
                     None | Some(Command::Disconnect) => {
@@ -734,10 +749,8 @@ impl Session {
                         }
                     }
                     Some(Command::Resize { width, height, scale }) => {
-                        let (width, height) = desktop_size(width, height);
-                        if let Some(frame) = self.stage.encode_resize(width, height, Some(scale), None) {
-                            self.framed.write_all(&frame?).await?;
-                        }
+                        self.pending_resize = Some((width, height, scale));
+                        self.resize_if_ready().await?;
                     }
                     Some(Command::Clipboard(text)) => {
                         if self.clipboard {
@@ -750,6 +763,40 @@ impl Session {
                 },
             }
         }
+    }
+
+    /// Ask Windows for the size wanted, once Display Control is up. A size
+    /// the desktop already has is not asked for; a server with no Display
+    /// Control keeps its size.
+    async fn resize_if_ready(&mut self) -> Result<()> {
+        let Some((width, height, scale)) = self.pending_resize else {
+            return Ok(());
+        };
+        match self.stage.display_control_ready() {
+            Some(true) => {}
+            Some(false) => return Ok(()),
+            None => {
+                self.pending_resize = None;
+                return Ok(());
+            }
+        }
+        self.pending_resize = None;
+        let (width, height) = desktop_size(width, height);
+        let scale = scale.clamp(100, 500);
+        if (width, height)
+            == (
+                u32::from(self.image.width()),
+                u32::from(self.image.height()),
+            )
+            && self.scale == scale
+        {
+            return Ok(());
+        }
+        if let Some(frame) = self.stage.encode_resize(width, height, Some(scale), None) {
+            self.framed.write_all(&frame?).await?;
+            self.scale = scale;
+        }
+        Ok(())
     }
 
     /// Act on what processing produced. Returns the reason, when it ends

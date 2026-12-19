@@ -3715,7 +3715,10 @@ dependencies = [
  "log",
  "lynxrdp-core",
  "lynxrdp-proto",
+ "lynxrdp-rdp",
+ "lynxrdp-rdp-testserver",
  "lynxrdp-ssh",
+ "tempfile",
  "thiserror 2.0.21",
  "uniffi",
 ]
@@ -3785,6 +3788,7 @@ dependencies = [
  "ironrdp-cliprdr",
  "ironrdp-connector",
  "ironrdp-core",
+ "ironrdp-displaycontrol",
  "ironrdp-dvc",
  "ironrdp-egfx",
  "ironrdp-pdu",

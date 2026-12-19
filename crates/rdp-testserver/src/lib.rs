@@ -133,6 +133,13 @@ pub enum Observed {
     },
     /// Text the client copied.
     Clipboard(String),
+    /// The client asked for the desktop at this size and scale (Display
+    /// Control).
+    Layout {
+        width: u32,
+        height: u32,
+        scale: u32,
+    },
 }
 
 type Events = Arc<Mutex<Option<UnboundedSender<ServerEvent>>>>;
@@ -450,6 +457,17 @@ impl RdpServerDisplay for Display {
         DesktopSize {
             width: self.picture.width,
             height: self.picture.height,
+        }
+    }
+
+    fn request_layout(&mut self, layout: ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout) {
+        if let Some(monitor) = layout.monitors().first() {
+            let (width, height) = monitor.dimensions();
+            (self.observer)(Observed::Layout {
+                width,
+                height,
+                scale: monitor.desktop_scale_factor().unwrap_or(100),
+            });
         }
     }
 

@@ -469,3 +469,43 @@ fn the_computers_sound_arrives_and_decodes() {
         "a second of stereo sound decoded"
     );
 }
+
+#[test]
+fn a_resize_asked_for_at_once_reaches_the_computer_when_it_can_take_it() {
+    // A window asks for its size the moment it opens, before Windows has
+    // opened Display Control: the request waits for it, rather than going
+    // nowhere.
+    let fixture = Fixture::start(Options::default());
+    let client =
+        RdpClient::connect(fixture.target(), Answers::new(true, &["pass"]), None).expect("connect");
+    client.resize(1281, 720, 200).unwrap();
+    assert_eq!(
+        fixture
+            .server
+            .wait_for(Duration::from_secs(10), |o| matches!(
+                o,
+                Observed::Layout { .. }
+            )),
+        Some(Observed::Layout {
+            width: 1280,
+            height: 720,
+            scale: 200
+        }),
+        "an even width, at the scale asked for"
+    );
+    // A rotation asks again, the other way round.
+    client.resize(720, 1280, 200).unwrap();
+    assert_eq!(
+        fixture
+            .server
+            .wait_for(Duration::from_secs(10), |o| matches!(
+                o,
+                Observed::Layout { .. }
+            )),
+        Some(Observed::Layout {
+            width: 720,
+            height: 1280,
+            scale: 200
+        })
+    );
+}
