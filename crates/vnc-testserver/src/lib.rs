@@ -13,7 +13,7 @@
 //!   Tight's JPEG, whichever the client lists first, or the one the options
 //!   name.
 //! - Pointer: a green [`CURSOR_SIZE`] square, hot spot [`CURSOR_HOTSPOT`],
-//!   as a rich cursor.
+//!   as a rich cursor -- or none at all, as a Mac sends none.
 //! - Size: fixed, as a Mac's is, or resizable with SetDesktopSize
 //!   (ExtendedDesktopSize).
 //! - Clipboard: text set with [`Server::copy`] is sent as ServerCutText;
@@ -109,6 +109,9 @@ pub struct Options {
     pub resizable: bool,
     /// Send pictures in this encoding when the client lists it.
     pub encoding: Option<Encoding>,
+    /// Send the pointer's shape. A Mac sends none, nor draws the pointer
+    /// into the picture.
+    pub cursor: bool,
 }
 
 impl Default for Options {
@@ -123,6 +126,7 @@ impl Default for Options {
             fps: 30,
             resizable: false,
             encoding: None,
+            cursor: true,
         }
     }
 }
@@ -780,7 +784,7 @@ impl Session {
         if self.options.resizable && extended && self.sent_frame.is_none() {
             rects.push(self.extended_desktop_size(0, 0));
         }
-        if self.wants(CURSOR_PSEUDO) && !self.cursor_sent {
+        if self.options.cursor && self.wants(CURSOR_PSEUDO) && !self.cursor_sent {
             self.cursor_sent = true;
             rects.push(self.cursor());
         }

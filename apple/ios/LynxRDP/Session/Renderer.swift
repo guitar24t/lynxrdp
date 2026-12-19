@@ -24,6 +24,13 @@ final class Renderer: @unchecked Sendable {
     private var desktop: MTLTexture?
     private var pointer: MTLTexture?
     private var hotspot = SIMD2<Float>(0, 0)
+    /// The computer hid its pointer: nothing is drawn, not even the arrow.
+    private var hidden = false
+    /// A standard arrow, for a session whose computer has said nothing of
+    /// its pointer: a Mac over VNC sends no shape, and draws none into the
+    /// picture, and a pointer moved like a trackpad's must be seen to be
+    /// used. Made on first use.
+    private lazy var arrow: MTLTexture? = Self.arrowTexture(device: device)
     /// The desktop's scaling, in percent: see `pointerPointsPerPixel`.
     private var desktopScale: UInt32 = 100
     private var dirty = true
@@ -116,7 +123,8 @@ final class Renderer: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// A new pointer image; `nil` (or an empty one) hides it.
+    /// A new pointer image. An empty one is the computer hiding its pointer;
+    /// `nil` is not knowing it, and the arrow stands in.
     func setPointer(_ cursor: Cursor?) {
         var texture: MTLTexture?
         if let cursor, cursor.width > 0, cursor.height > 0,
@@ -132,9 +140,62 @@ final class Renderer: @unchecked Sendable {
         }
         lock.lock()
         pointer = texture
+        hidden = cursor != nil && texture == nil
         hotspot = SIMD2(Float(cursor?.hotX ?? 0), Float(cursor?.hotY ?? 0))
         dirty = true
         lock.unlock()
+    }
+
+    /// The arrow's shape: white, outlined in black, as a desktop's.
+    static let arrowRows = [
+        "X..........",
+        "XX.........",
+        "XOX........",
+        "XOOX.......",
+        "XOOOX......",
+        "XOOOOX.....",
+        "XOOOOOX....",
+        "XOOOOOOX...",
+        "XOOOOOOOX..",
+        "XOOOOOOOOX.",
+        "XOOOOOOOOOX",
+        "XOOOOOOXXXX",
+        "XOOOXOOX...",
+        "XOOXXOOX...",
+        "XOX..XOOX..",
+        "XX...XOOX..",
+        "X.....XOOX.",
+        "......XOOX.",
+        ".......XX..",
+    ]
+
+    /// The arrow as BGRA bytes, premultiplied, row by row.
+    static func arrowPixels() -> (width: Int, height: Int, bgra: [UInt8]) {
+        let width = arrowRows[0].count
+        var bgra: [UInt8] = []
+        for row in arrowRows {
+            for c in row {
+                switch c {
+                case "X": bgra += [0, 0, 0, 255]
+                case "O": bgra += [255, 255, 255, 255]
+                default: bgra += [0, 0, 0, 0]
+                }
+            }
+        }
+        return (width, arrowRows.count, bgra)
+    }
+
+    private static func arrowTexture(device: MTLDevice) -> MTLTexture? {
+        let (w, h, bgra) = arrowPixels()
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+        d.usage = .shaderRead
+        let texture = device.makeTexture(descriptor: d)
+        bgra.withUnsafeBytes { raw in
+            texture?.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0,
+                             withBytes: raw.baseAddress!, bytesPerRow: w * 4)
+        }
+        return texture
     }
 
     /// Something must be drawn again even though no pixel changed: the
@@ -152,9 +213,12 @@ final class Renderer: @unchecked Sendable {
         let needed = dirty
         dirty = false
         let desktop = self.desktop
-        let pointer = self.pointer
-        let hotspot = self.hotspot
-        let desktopScale = self.desktopScale
+        // The computer's pointer, or the arrow while it has said nothing --
+        // drawn as a pointer at 100%, a point a pixel, being ours.
+        let standIn = self.pointer == nil && !hidden
+        let pointer = standIn ? arrow : self.pointer
+        let hotspot = standIn ? SIMD2<Float>(0, 0) : self.hotspot
+        let desktopScale = standIn ? 100 : self.desktopScale
         lock.unlock()
         guard needed, let drawable = layer.nextDrawable(),
               let buffer = queue.makeCommandBuffer() else { return }

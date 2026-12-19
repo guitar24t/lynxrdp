@@ -3,7 +3,7 @@
 //! ```text
 //! lynxrdp-vnc-testserver [--bind 127.0.0.1:5990] [--auth none|password|apple]
 //!     [--user user] [--pass pass] [--size 1024x768] [--fps 30] [--resizable]
-//!     [--encoding raw|zrle|tight]
+//!     [--encoding raw|zrle|tight] [--no-cursor]
 //! ```
 //!
 //! Prints `listening ADDR` once ready, then one line per thing a client
@@ -37,6 +37,7 @@ fn main() -> anyhow::Result<()> {
             "--size" => (options.width, options.height) = parse_size(&value()?)?,
             "--fps" => options.fps = value()?.parse()?,
             "--resizable" => options.resizable = true,
+            "--no-cursor" => options.cursor = false,
             "--encoding" => {
                 options.encoding = Some(match value()?.as_str() {
                     "raw" => Encoding::Raw,
