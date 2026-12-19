@@ -51,9 +51,12 @@ fn main() -> anyhow::Result<()> {
     }
     let server = Server::start(options)?;
     println!("listening {}", server.addr());
+    // Each event after the seconds since the server started, so a test can
+    // tell a double-click from two clicks, and a click just before a drag.
+    let started = std::time::Instant::now();
     loop {
         if let Some(seen) = server.wait_for(Duration::from_secs(3600), |_| true) {
-            println!("{seen:?}");
+            println!("{:.3} {seen:?}", started.elapsed().as_secs_f64());
         }
     }
 }

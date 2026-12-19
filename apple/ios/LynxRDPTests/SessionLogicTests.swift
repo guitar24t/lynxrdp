@@ -213,16 +213,58 @@ final class DragGestureTests: XCTestCase {
         XCTAssertEqual(DragGesture.current(defaults), .doubleTap, "an unknown value is the default")
     }
 
-    func testATouchSoonAfterATapAndNearItStartsADrag() {
+    func testATapClicksOnlyOnceTheDoubleTapWindowHasPassed() {
         var drag = TapDrag()
-        XCTAssertFalse(drag.touchLanded(at: .zero, time: 1), "no tap before it")
-        drag.tapped(at: CGPoint(x: 100, y: 100), time: 10)
-        XCTAssertTrue(drag.touchLanded(at: CGPoint(x: 120, y: 110), time: 10.2))
-        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 120, y: 110), time: 10.3), "the tap is used up")
-        drag.tapped(at: CGPoint(x: 100, y: 100), time: 20)
-        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 100, y: 100), time: 20.5), "too late")
-        drag.tapped(at: CGPoint(x: 100, y: 100), time: 30)
-        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 200, y: 100), time: 30.1), "too far")
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 10), "held back")
+        XCTAssertEqual(drag.due ?? 0, 10.35, accuracy: 0.001)
+        XCTAssertNil(drag.expire(now: 10.2), "not yet")
+        XCTAssertEqual(drag.expire(now: 10.36), .click)
+        XCTAssertNil(drag.expire(now: 11), "once")
+        XCTAssertNil(drag.due)
+    }
+
+    func testTapThenTouchAndMoveIsADragWithNoClickBeforeIt() {
+        // The bug this guards: a click, then the button down within the
+        // double-click time, and a Mac's title bar zoomed instead of moving.
+        var drag = TapDrag()
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 10))
+        XCTAssertNil(drag.touchLanded(at: CGPoint(x: 120, y: 110), time: 10.2))
+        XCTAssertNil(drag.due, "nothing owed while the second touch decides")
+        XCTAssertEqual(drag.moved(), .press)
+        XCTAssertTrue(drag.isDragging)
+        XCTAssertNil(drag.moved(), "once")
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 125, y: 110), time: 10.5), "a small drag UIKit also calls a tap")
+        XCTAssertEqual(drag.lifted(), .release)
+        XCTAssertNil(drag.expire(now: 20), "and no click afterwards")
+        XCTAssertFalse(drag.isDragging)
+    }
+
+    func testTwoTapsAreADoubleClick() {
+        var drag = TapDrag()
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 10))
+        XCTAssertNil(drag.touchLanded(at: CGPoint(x: 102, y: 101), time: 10.15))
+        XCTAssertEqual(drag.tapped(at: CGPoint(x: 102, y: 101), time: 10.2), .doubleClick)
+        XCTAssertNil(drag.lifted(), "the lift the tap recogniser already heard")
+        XCTAssertNil(drag.expire(now: 20))
+    }
+
+    func testATouchTooLateOrTooFarIsNotTheSecondOfATap() {
+        var drag = TapDrag()
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 10))
+        XCTAssertEqual(drag.touchLanded(at: CGPoint(x: 100, y: 100), time: 10.5), .click, "too late: the click first")
+        XCTAssertNil(drag.moved(), "then just a pointer move")
+        XCTAssertNil(drag.lifted())
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 20))
+        XCTAssertEqual(drag.touchLanded(at: CGPoint(x: 200, y: 100), time: 20.1), .click, "too far")
+        XCTAssertNil(drag.touchLanded(at: .zero, time: 30), "no tap before it")
+    }
+
+    func testASecondTouchThatNeitherMovesNorTapsStillClicksOnce() {
+        var drag = TapDrag()
+        XCTAssertNil(drag.tapped(at: CGPoint(x: 100, y: 100), time: 10))
+        XCTAssertNil(drag.touchLanded(at: CGPoint(x: 100, y: 100), time: 10.1))
+        XCTAssertEqual(drag.lifted(), .click)
+        XCTAssertNil(drag.expire(now: 20))
     }
 }
 
