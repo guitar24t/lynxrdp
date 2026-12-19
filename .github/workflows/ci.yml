@@ -253,18 +253,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the test
         run: cargo test -p lynxrdp-vnc --test mac --no-run
-      - name: Give this account a password and turn Screen Sharing on for it
+      # An account of its own, made for the test: the runner's password
+      # cannot be changed without the old one, even by root.
+      - name: Make an account and turn Screen Sharing on for it
         run: |
           pw="Lx1-$(uuidgen | tr -d - | cut -c1-20)"
           echo "::add-mask::$pw"
-          sudo dscl . -passwd "/Users/$USER" "$pw"
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -activate -configure -access -on -users "$USER" -privs -all -restart -agent -menu
+          sudo sysadminctl -addUser lynxvnc -fullName "LynxRDP VNC" -password "$pw" -admin
+          k=/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart
+          sudo "$k" -activate -configure -allowAccessFor -specifiedUsers
+          sudo "$k" -configure -access -on -users lynxvnc -privs -all
+          sudo "$k" -restart -agent -menu
           sudo launchctl enable system/com.apple.screensharing || true
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
           for i in $(seq 1 30); do nc -z 127.0.0.1 5900 && break; sleep 2; done
           nc -z 127.0.0.1 5900
-          echo "LYNXRDP_TEST_MAC_ACCOUNT=$USER" >> "$GITHUB_ENV"
+          echo "LYNXRDP_TEST_MAC_ACCOUNT=lynxvnc" >> "$GITHUB_ENV"
           echo "LYNXRDP_TEST_MAC_PASSWORD=$pw" >> "$GITHUB_ENV"
       - name: Sign in to this Mac's Screen Sharing
         run: cargo test -p lynxrdp-vnc --test mac -- --ignored --nocapture
