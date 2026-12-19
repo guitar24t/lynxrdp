@@ -23,6 +23,7 @@ vnc-rs = "0.6"
 zune-jpeg = "0.5"
 
 [dev-dependencies]
+lynxrdp-test-sshd = { path = "../test-sshd" }
 lynxrdp-vnc-testserver = { path = "../vnc-testserver" }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros", "io-util"] }

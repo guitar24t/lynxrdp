@@ -280,6 +280,16 @@ is a full protocol client with no window, which is what `tests/e2e.rs` drives
 against a real session on Xvfb. New protocol features should be reachable from
 it, or they cannot be tested end to end.
 
+**Terminals over SSH** start at `Session::open_pty` (`crates/ssh/src/pty.rs`),
+and **rterm** -- the user's Rob Terminal, github.com/guitar24t/rterm -- is
+`crates/rterm`, ported from rterm's own `src/connect.rs`. Its tests attach to
+real rterm sessions through a private sshd (`crates/test-sshd`, shared by the
+tests that need one). They run every rterm command with `RTERM_SOCKET_DIR`
+set to a directory of their own: rterm's default directory holds the
+developer's real sessions, which a test must never list, attach to or kill.
+Over SSH, rterm may not be on the command's PATH (Homebrew's is not, on a
+Mac); the tests run it by its path, as `Rterm::at_path` does.
+
 **The VNC client is `crates/vnc`** (`lynxrdp-vnc`, on vnc-rs). Its tests
 run against `crates/vnc-testserver`, LynxRDP's own RFB server, and in CI
 against TigerVNC's Xvnc. What vnc-rs does that has to be worked around:
