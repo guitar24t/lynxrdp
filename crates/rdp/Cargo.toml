@@ -1,0 +1,73 @@
+[package]
+name = "lynxrdp-rdp"
+description = "LynxRDP's Microsoft Remote Desktop client: connection, security, session and input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+lynxrdp-proto = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+sha2 = { workspace = true }
+# IronRDP, Devolutions' Rust RDP stack (MIT or Apache-2.0), from crates.io.
+ironrdp-connector = "0.14"
+ironrdp-session = "0.15"
+ironrdp-pdu = "0.12"
+ironrdp-core = { version = "0.3", features = ["alloc"] }
+ironrdp-graphics = "0.12"
+ironrdp-svc = "0.11"
+ironrdp-dvc = "0.11"
+ironrdp-egfx = "0.6"
+ironrdp-displaycontrol = "0.12"
+ironrdp-cliprdr = "0.10"
+ironrdp-rdpsnd = "0.12"
+ironrdp-rdpdr = "0.10"
+# Sound: IronRDP's cpal player (ADPCM, PCM, and AAC on Windows), and AAC
+# decoded with symphonia (MPL-2.0) everywhere else. Opus is left out: Windows
+# does not send it, and its bundled build wants cmake.
+ironrdp-rdpsnd-native = { version = "0.10", default-features = false, features = ["aac"], optional = true }
+symphonia-core = { version = "0.5", optional = true }
+symphonia-codec-aac = { version = "0.5", optional = true }
+ironrdp-input = "0.10"
+ironrdp-tokio = "0.14"
+# rustls with ring, as the rest of the tree: ring builds for iOS and Android
+# with no cmake, which aws-lc-rs needs.
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+# The TLS stream itself, built here so that no key log is ever written.
+tokio-rustls = { version = "0.26", default-features = false }
+x509-cert = "0.3"
+sha1 = "0.10"
+base64 = "0.22"
+crossbeam-channel = { workspace = true }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+zeroize = "1"
+
+# H.264: Media Foundation on Windows, VideoToolbox on Apple platforms
+# (vt.rs), OpenH264 built from source everywhere else. Cisco's patent licence
+# covers only the OpenH264 binaries Cisco distributes, not this build; see
+# SECURITY.md.
+[target.'cfg(windows)'.dependencies]
+ironrdp-egfx-native = "0.3"
+
+# VideoToolbox, through objc2's generated bindings, for vt.rs.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2-video-toolbox = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-core-foundation = "0.3"
+
+[target.'cfg(not(any(windows, target_vendor = "apple")))'.dependencies]
+ironrdp-egfx = { version = "0.6", features = ["openh264-bundled"] }
+
+[features]
+default = ["sound"]
+# The computer's sound, played here. Off, a session asks Windows for none.
+sound = ["dep:ironrdp-rdpsnd-native", "dep:symphonia-core", "dep:symphonia-codec-aac"]
+
+[dev-dependencies]
+tempfile = "3"
+lynxrdp-rdp-testserver = { path = "../rdp-testserver" }

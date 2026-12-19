@@ -280,6 +280,26 @@ is a full protocol client with no window, which is what `tests/e2e.rs` drives
 against a real session on Xvfb. New protocol features should be reachable from
 it, or they cannot be tested end to end.
 
+**The RDP client is `crates/rdp`** (`lynxrdp-rdp`, on IronRDP). Its tests
+run against `crates/rdp-testserver`, IronRDP's own server streaming a test
+pattern and a tone, and in CI's `windows-rdp` job against a real Windows.
+What has already cost time there:
+
+- IronRDP's sign-in future is not `Send`, and the certificate question is
+  answered from inside the TLS handshake; so each session runs on a thread of
+  its own with a current-thread runtime. A shared multi-thread runtime fails
+  to compile, or blocks a worker on the user.
+- The clipboard channel asks for the client's format list while it is still
+  starting, and does not finish starting until it is answered: answer that
+  request even before `is_ready()`, or the channel never comes up.
+- IronRDP's rustls configuration sets a `KeyLogFile`; `tls.rs` replaces it
+  with `NoKeyLog`. Keep it replaced.
+- On Linux, sound goes through ALSA, so building needs `libasound2-dev`, and
+  OpenH264 is compiled from source, which needs a C++ compiler.
+- Windows Server, which GitHub's runners are, may lack Media Foundation; the
+  pipeline then offers no H.264, and the tests check that against
+  `lynxrdp_rdp::h264_available()` rather than assume either way.
+
 **The mobile apps share a Rust core.** `crates/mobile` wraps `lynxrdp_core`
 and `lynxrdp_ssh` for Swift with UniFFI. So nothing in `crates/core` or
 `crates/ssh` may depend on a window system, a GUI toolkit or a desktop-only
@@ -336,6 +356,12 @@ not a style question.
   port, identity *path*, and display options — never a secret. The SSH
   client asks through a `Prompter` (`crate::prompt`) each time and keeps
   nothing. `profiles.rs` has no field for one; do not add one.
+- **RDP certificates are refused, never argued with, too.** `crates/rdp`
+  pins a Windows computer's certificate on first use (`certs.rs`) and
+  refuses a different one without a prompt, exactly as `known_hosts.rs` does
+  host keys; the user forgets a pin deliberately. And the password is asked
+  for only after the certificate is trusted (`session.rs`, `connect`): keep
+  that order, or a man in the middle gets the NLA exchange to attack.
 - **Host keys are refused, never argued with.** `crates/ssh/src/known_hosts.rs`
   is the client's only defence against a man in the middle now that OpenSSH is
   not in the path. A changed or revoked key, or a host known only by other

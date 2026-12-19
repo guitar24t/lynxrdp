@@ -344,6 +344,37 @@ from `v0.1.0-rc.5` would read itself as `0.1.0` and conclude that
 `v0.1.0-rc.6` was a downgrade. A build without the tag is not a release build
 and will not replace itself.
 
+## Windows Remote Desktop
+
+`crates/rdp` (`lynxrdp-rdp`) is a Microsoft RDP client on IronRDP's crates,
+with no user interface, for the desktop client and the mobile core alike.
+`RdpClient::connect` runs the connection on a thread of its own with a
+single-threaded tokio runtime -- IronRDP is async, its sign-in is not
+`Send`, and connecting waits inside the TLS handshake while the user decides
+about a certificate -- and returns once the desktop is up:
+
+* TCP, the RDP negotiation, TLS with the certificate checked
+  (`tls.rs`, `certs.rs`), then NLA with the password, asked for only then.
+* The session task owns IronRDP's `ActiveStage` and selects between the
+  server's messages and the client's commands (input, resizes, clipboard).
+  IronRDP composites legacy bitmaps and the graphics pipeline (MS-RDPEGFX)
+  into an image of its own; each changed rectangle is copied into a
+  `Framebuffer` shared with the user interface, which is told a frame is
+  ready, coalesced.
+* H.264 for the graphics pipeline is decoded by the platform's own decoder
+  (`h264.rs`): VideoToolbox on macOS and iOS (`vt.rs`, returning YUV planes,
+  so AVC444 works), Media Foundation on Windows, OpenH264 built from source
+  elsewhere. Without one, the pipeline is offered without H.264 and Windows
+  uses RemoteFX Progressive, ClearCodec or planar bitmaps.
+* Keys go as scancodes of the physical keys, so Windows applies its own
+  layout; text with no key behind it goes as Unicode (`input.rs`).
+* Clipboard text over CLIPRDR (`clipboard.rs`), sound over RDPSND through
+  IronRDP's `cpal` player, with AAC decoded here (symphonia) where that
+  player cannot (`sound.rs`), and resizes through Display Control.
+
+`crates/rdp-testserver` is IronRDP's own server streaming a test pattern and
+a tone, ported from WRHS; it is a test fixture, never shipped.
+
 ## Mobile apps
 
 The iOS app (and the Android one to come) is a view over `crates/mobile`, a
@@ -416,6 +447,14 @@ scheme need not be a flag day.
   over end to end; `crates/ssh/tests` cover the SSH client itself, against
   russh's own server in-process (every policy case) and a private OpenSSH
   sshd (key types, forwards, exec, ProxyCommand).
+* `crates/rdp/tests/e2e.rs` runs the RDP client against
+  `crates/rdp-testserver` over real TCP, TLS and NLA: certificate trust,
+  pinning and refusal, a refused password, the picture's colours through each
+  platform's H.264 decoder and without the graphics pipeline, keys, text,
+  pointer and wheel, clipboard text both ways, and AAC sound.
+  `crates/rdp/tests/windows.rs` runs in CI's `windows-rdp` job against the
+  runner's own Remote Desktop: NLA sign-in, a drawn desktop, an active
+  `rdp-tcp` session, and a resize.
 * CI builds the client on Windows, macOS (Apple Silicon) and Linux
   (x86_64, aarch64), builds the `.deb`/`.rpm`, installs the `.deb` and
   checks the service starts.
