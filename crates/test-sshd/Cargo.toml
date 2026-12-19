@@ -1,0 +1,14 @@
+[package]
+name = "lynxrdp-test-sshd"
+description = "A private OpenSSH server on loopback, for LynxRDP's tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+lynxrdp-ssh = { path = "../ssh" }
+tempfile = "3"

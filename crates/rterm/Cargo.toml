@@ -1,0 +1,18 @@
+[package]
+name = "lynxrdp-rterm"
+description = "rterm-connect for LynxRDP: list a host's rterm sessions over SSH and attach to one"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+lynxrdp-ssh = { path = "../ssh" }
+serde_json = "1"
+
+[dev-dependencies]
+crossbeam-channel = { workspace = true }
+lynxrdp-test-sshd = { path = "../test-sshd" }
+tempfile = "3"

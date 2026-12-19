@@ -208,7 +208,7 @@ pub struct Session {
 
 /// The connection and everything it runs through. Shared with every
 /// [`ChannelStream`] opened on it, so a stream keeps its connection up.
-struct Parts {
+pub(crate) struct Parts {
     /// Taken only by `drop`.
     handle: Option<Handle<Checker>>,
     /// Jump connections, outermost first.
@@ -217,6 +217,13 @@ struct Parts {
 }
 
 impl Parts {
+    /// A new session channel on this connection.
+    pub(crate) async fn open_session(
+        &self,
+    ) -> Result<russh::Channel<russh::client::Msg>, russh::Error> {
+        self.handle().channel_open_session().await
+    }
+
     fn handle(&self) -> &Handle<Checker> {
         self.handle
             .as_ref()
@@ -282,6 +289,16 @@ impl Session {
             rt,
             description,
         })
+    }
+
+    /// The connection's parts, for a channel that must keep it alive.
+    pub(crate) fn parts(&self) -> Arc<Parts> {
+        Arc::clone(&self.parts)
+    }
+
+    /// The runtime the connection's tasks run on.
+    pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.rt
     }
 
     /// `user@host:port`, for logs and messages.

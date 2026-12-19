@@ -715,6 +715,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | `crates/core` | The protocol client and the way to the server (`connection.rs`, `tunnel.rs`), with no user interface: what the desktop client and the mobile apps share. |
 | `crates/mobile` | The mobile apps' core, exported to Swift with UniFFI: a remote desktop session, keys, and the key table for hardware keyboards. |
 | `crates/rdp`, `crates/vnc` | The Windows Remote Desktop and VNC clients, with no UI, and their test servers (`crates/rdp-testserver`, `crates/vnc-testserver`). |
+| `crates/rterm` | rterm-connect for LynxRDP: a host's Rob Terminal sessions listed over SSH, and the command that attaches to one. |
 | `crates/ssh` | The built-in SSH client the client connects through: host key checks against `known_hosts`, authentication, `~/.ssh/config`, forwarding. No UI; shared with the mobile apps. |
 | `crates/filecopy` | Clipboard file offers whose contents are fetched only when something reads them: FUSE on Linux, `IDataObject` on Windows, a loopback WebDAV mount on macOS. Used by both sides. |
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |
