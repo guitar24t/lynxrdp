@@ -133,7 +133,8 @@ app uses standard encryption (SSH).
   same rules as the desktop: a new computer shows its fingerprint and is
   trusted only if you say so, and a changed key is refused.
 * **Touch** works like a trackpad: drag to move the pointer, tap to click,
-  two-finger tap to right-click, press and hold then drag to drag, two-finger
+  two-finger tap to right-click, tap and then touch again and move to drag
+  (or press and hold then drag, chosen in Settings > Touch), two-finger
   drag to scroll, pinch to zoom (the view follows the pointer). An iPad
   trackpad or mouse points directly.
 * **Keyboard**: a hardware keyboard sends real key presses, following its

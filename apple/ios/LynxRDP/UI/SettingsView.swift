@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The app's settings: for now, its lock.
+/// The app's settings: its lock, and how touch drags.
 struct SettingsView: View {
     @Environment(AppLock.self) private var lock
+    @AppStorage(DragGesture.key) private var drag: DragGesture = .doubleTap
     @Environment(\.dismiss) private var dismiss
     @State private var flow: PINFlow.Kind?
     @State private var offerBiometrics = false
@@ -33,6 +34,18 @@ struct SettingsView: View {
                     Text("App lock")
                 } footer: {
                     Text(footer)
+                }
+                Section {
+                    Picker("Drag by", selection: $drag) {
+                        ForEach(DragGesture.allCases) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("drag-gesture")
+                } header: {
+                    Text("Touch")
+                } footer: {
+                    Text(drag == .doubleTap
+                        ? "Tap, then touch again and move: the button is held until you lift your finger. A quick double tap still double-clicks."
+                        : "Press and hold a moment, then move: the button is held until you lift your finger.")
                 }
                 Section {
                     LabeledContent("Version", value: version)

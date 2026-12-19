@@ -7,8 +7,10 @@
 # (crates/vnc-testserver: Apple's sign-in as rob/pass, a test pattern, a
 # green pointer, a screen that does not resize), runs ConnectToVncTests
 # against it, and then checks the server's log: the app must have signed in
-# with Apple's sign-in as rob, and never asked a Mac's screen to change
-# size. Screenshots of each step are left in build/vnc-test-screenshots.
+# with Apple's sign-in as rob, never asked a Mac's screen to change size,
+# and dragged with the button held both ways: tap, then touch again and
+# move; and, chosen in Settings, press and hold then move.
+# Screenshots of each step are left in build/vnc-test-screenshots.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,5 +51,24 @@ grep -q 'SignedIn { method: "apple", user: "rob" }' "$log" \
 if grep -q 'Layout' "$log"; then
     echo "a Mac's screen was asked to change size:"; grep 'Layout' "$log"; exit 1
 fi
+python3 - "$log" <<'PY'
+import re, sys
+events = [tuple(map(int, m)) for m in re.findall(
+    r"Pointer \{ x: (\d+), y: (\d+), buttons: (\d+) \}", open(sys.argv[1]).read())]
+# Drags: runs of events with the button held, across more than one place.
+drags, run = [], []
+for x, _, b in events:
+    if b & 1:
+        run.append(x)
+    elif run:
+        if len(set(run)) > 1:
+            drags.append((run[0], run[-1]))
+        run = []
+if events and events[-1][2] & 1:
+    sys.exit("the button was never released")
+if len(drags) < 2:
+    sys.exit(f"wanted a double-tap drag and a press-and-hold drag, saw {drags}: {events[-30:]}")
+print("dragged with the button held, then released: " + ", ".join(f"x={a} to x={b}" for a, b in drags))
+PY
 echo "signed in to the Mac as rob; its screen was left its own size"
 echo "screenshots: $shots"

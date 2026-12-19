@@ -9,6 +9,11 @@ import XCTest
 /// with a green 32-pixel pointer -- and checks afterwards, from its log,
 /// that the client signed in as rob and never asked a Mac's screen to
 /// change size. Skips without `LYNXRDP_TEST_VNC_PORT`, as on CI.
+/// The setting's key, as the app keeps it (`DragGesture.key`).
+private enum DragSetting {
+    static let key = "dragGesture"
+}
+
 final class ConnectToVncTests: XCTestCase {
     func testSignsInToAMacShowsItsScreenAndDisconnects() throws {
         let env = ProcessInfo.processInfo.environment
@@ -20,6 +25,11 @@ final class ConnectToVncTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["LYNXRDP_DATA_DIR"] = "uitest-\(UUID().uuidString)"
+        // XCTest touches again about half a second after a tap; a person, in
+        // a third of that. Wide enough for XCTest, for the drag below.
+        app.launchEnvironment["LYNXRDP_DOUBLE_TAP_WINDOW"] = "1.5"
+        // This test's drag, whatever Settings were left at.
+        app.launchArguments += ["-\(DragSetting.key)", "doubleTap"]
         app.launch()
 
         app.buttons["Add a connection"].tap()
@@ -61,6 +71,14 @@ final class ConnectToVncTests: XCTestCase {
         let width = CGFloat(Self.greenWidth(XCUIScreen.main.screenshot()))
         XCTAssertEqual(width, expected, accuracy: 4, "the pointer is \(width) pixels across")
 
+        // Tap, then touch again and move: a drag, the button held from the
+        // second touch until it lifts. The script finds it in the server's
+        // log.
+        let here = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        here.tap()
+        here.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.55)))
+        sleep(1)
+
         // A Mac's screen stays its own size, zoomed to fit the phone turned.
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(3)
@@ -71,6 +89,63 @@ final class ConnectToVncTests: XCTestCase {
         app.buttons["Disconnect"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Press and hold, then drag, as chosen in Settings; then Settings put
+    /// back as they were. The script finds the drag in the server's log.
+    func testPressAndHoldDragsWhenChosenInSettings() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let port = env["LYNXRDP_TEST_VNC_PORT"] else {
+            throw XCTSkip("LYNXRDP_TEST_VNC_PORT names a VNC server on this Mac: see test-vnc-server.sh")
+        }
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["LYNXRDP_DATA_DIR"] = "uitest-\(UUID().uuidString)"
+        app.launch()
+
+        choose("Press and hold, then drag", in: app)
+        app.buttons["Add a connection"].tap()
+        let vnc = app.buttons["VNC"]
+        XCTAssertTrue(vnc.waitForExistence(timeout: 5))
+        vnc.tap()
+        type("127.0.0.1", into: app.textFields["host"])
+        type("rob", into: app.textFields["user"])
+        type(port, into: app.textFields["vncPort"])
+        app.navigationBars.buttons["Save"].tap()
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let password = app.secureTextFields["vnc-password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 30), "asked for the Mac's password")
+        password.tap()
+        password.typeText("pass")
+        app.buttons["Sign In"].tap()
+        let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        sleep(1)
+
+        let here = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        here.press(forDuration: 0.8, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55)))
+        sleep(1)
+        app.buttons["Disconnect"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
+        choose("Double-tap and drag", in: app)
+    }
+
+    /// Pick how touch drags, in Settings.
+    private func choose(_ drag: String, in app: XCUIApplication) {
+        app.buttons["settings"].tap()
+        let picker = app.buttons["drag-gesture"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "Settings has the drag choice")
+        picker.tap()
+        let option = app.buttons[drag]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "\(drag) is offered")
+        option.tap()
+        XCTAssertTrue(app.staticTexts[drag].waitForExistence(timeout: 5), "\(drag) is chosen")
+        app.navigationBars.buttons["Done"].tap()
     }
 
     private func type(_ text: String, into field: XCUIElement) {
