@@ -257,6 +257,37 @@ fn every_key_type_logs_in_and_forwards() {
 }
 
 #[test]
+fn a_forward_is_an_async_stream_from_another_runtime() {
+    // VNC's client is async and runs on a runtime of its own: the channel is
+    // pumped by the connection's runtime, and read and written from there.
+    let sshd = match Sshd::start(&[("id_ed25519", "")]) {
+        Ok(s) => s,
+        Err(why) => skip!("{why}"),
+    };
+    let echo = tcp_echo();
+    let home = tempfile::tempdir().unwrap();
+    let target = sshd.target(home.path(), "id_ed25519");
+    let session = Session::connect(&target, Arc::new(User(None)), &Cancel::new(), TIMEOUT).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let echoed = runtime.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let remote = Remote::Tcp {
+            host: "127.0.0.1".into(),
+            port: echo,
+        };
+        let mut stream = session.forward_stream(&remote).await.unwrap();
+        stream.write_all(b"async\n").await.unwrap();
+        let mut got = [0u8; 6];
+        stream.read_exact(&mut got).await.unwrap();
+        got
+    });
+    assert_eq!(&echoed, b"async\n");
+}
+
+#[test]
 fn a_unix_socket_forward_and_a_remote_command() {
     let sshd = match Sshd::start(&[("id_ed25519", "")]) {
         Ok(s) => s,
