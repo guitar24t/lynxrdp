@@ -45,11 +45,20 @@ enrol 1
 answering=$!
 trap 'kill $answering 2>/dev/null; enrol "${was:-0}"' EXIT
 
+# Screenshots and the result bundle go to the system's temporary folder:
+# the simulator's test runner, and xcodebuild collecting logs into the
+# bundle, stall writing to an external volume -- where this repository may
+# be -- waiting on macOS's permission for removable volumes. One of each,
+# replaced every run.
+out="${TMPDIR:-/tmp}/lynxrdp-ui-tests"
+mkdir -p "$out"
+rm -rf "$out/biometry.xcresult"
+
 cd "$here"
 [ -d Generated/LynxRDPCore.xcframework ] || ./build-rust.sh
 xcodegen generate --quiet
 TEST_RUNNER_LYNXRDP_TEST_BIOMETRY=1 \
     xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
-        -destination "id=$device" -derivedDataPath build/dd \
+        -destination "id=$device" -derivedDataPath build/dd -resultBundlePath "$out/biometry.xcresult" \
         CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
         -only-testing:LynxRDPUITests/BiometricUnlockTests
