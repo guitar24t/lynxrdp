@@ -68,22 +68,38 @@ if grep -q 'Layout' "$log"; then
 fi
 python3 - "$log" <<'PY'
 import re, sys
-events = [tuple(map(int, m)) for m in re.findall(
-    r"Pointer \{ x: (\d+), y: (\d+), buttons: (\d+) \}", open(sys.argv[1]).read())]
-# Drags: runs of events with the button held, across more than one place.
-drags, run = [], []
-for x, _, b in events:
+events = [(float(t), int(x), int(b)) for t, x, b in re.findall(
+    r"([\d.]+) Pointer \{ x: (\d+), y: \d+, buttons: (\d+) \}", open(sys.argv[1]).read())]
+# Runs of events with the button held: a drag if across more than one place,
+# a click if in one.
+drags, clicks, run = [], [], []
+for t, x, b in events:
     if b & 1:
-        run.append(x)
+        run.append((t, x))
     elif run:
-        if len(set(run)) > 1:
-            drags.append((run[0], run[-1]))
+        start, end = run[0][0], t
+        if len({x for _, x in run}) > 1:
+            drags.append((start, end, run[0][1], run[-1][1]))
+        else:
+            clicks.append((start, end))
         run = []
 if events and events[-1][2] & 1:
     sys.exit("the button was never released")
 if len(drags) < 2:
     sys.exit(f"wanted a double-tap drag and a press-and-hold drag, saw {drags}: {events[-30:]}")
-print("dragged with the button held, then released: " + ", ".join(f"x={a} to x={b}" for a, b in drags))
+# No click just before a drag: with one, the drag starts as a double-click.
+for start, _, a, b in drags:
+    before = [c for c in clicks if 0 <= start - c[1] < 2.0]
+    if before:
+        sys.exit(f"a click {start - before[-1][1]:.2f} s before the drag from x={a}: a double-click, not a drag")
+# Two taps: two clicks together, a double-click. One tap: a click on its own.
+pairs = [(c, d) for c, d in zip(clicks, clicks[1:]) if d[0] - c[1] < 0.5]
+alone = [c for c in clicks if not any(c in p for p in pairs)]
+if len(pairs) != 1 or len(alone) != 1:
+    sys.exit(f"wanted a double-click and a click, saw clicks at {[round(c[0], 2) for c in clicks]}")
+print("dragged with the button held, then released, with no click before: "
+      + ", ".join(f"x={a} to x={b}" for _, _, a, b in drags))
+print(f"two taps were a double-click, {pairs[0][1][0] - pairs[0][0][1]:.2f} s apart; one tap a click")
 PY
 echo "signed in to the Mac as rob; its screen was left its own size"
 echo "screenshots: $shots"

@@ -58,10 +58,7 @@ final class ConnectToVncTests: XCTestCase {
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
         wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
         XCTAssertFalse(app.staticTexts["Disconnected"].exists, "the session did not fail")
-        // iOS offers to save an account and password typed together in
-        // Passwords; that is the user's to choose, and not this test's.
-        let notNow = app.buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        dismissSavePassword(app)
         sleep(2)
         save("2-portrait", shots)
 
@@ -77,7 +74,16 @@ final class ConnectToVncTests: XCTestCase {
         let here = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
         here.tap()
         here.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.55)))
-        sleep(1)
+        sleep(2)
+        // Two quick taps: a double-click, its two clicks together. Then one
+        // tap: a click, once the double-tap window has passed. The script
+        // checks the server saw no click just before the drag -- which would
+        // have made it a double-click, and a Mac's title bar zoom -- and then
+        // these.
+        here.doubleTap()
+        sleep(3)
+        here.tap()
+        sleep(3)
 
         // A Mac's screen stays its own size, zoomed to fit the phone turned.
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -123,8 +129,7 @@ final class ConnectToVncTests: XCTestCase {
         app.buttons["Sign In"].tap()
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
         wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
-        let notNow = app.buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        dismissSavePassword(app)
         sleep(1)
 
         let here = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
@@ -133,6 +138,19 @@ final class ConnectToVncTests: XCTestCase {
         app.buttons["Disconnect"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
         choose("Double-tap and drag", in: app)
+    }
+
+    /// iOS offers to save an account and password typed together, in its
+    /// own sheet; that is the user's to choose, and not these tests'. It
+    /// can come several seconds after signing in, and a check made while it
+    /// covers the screen sees the desktop through it, so it is waited for
+    /// long enough, and waited out until it has gone.
+    private func dismissSavePassword(_ app: XCUIApplication) {
+        let notNow = app.buttons["Not Now"]
+        guard notNow.waitForExistence(timeout: 12) else { return }
+        notNow.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: notNow)
+        wait(for: [gone], timeout: 10)
     }
 
     /// A Mac sends no pointer shape: the app's arrow stands in, at the
@@ -165,8 +183,7 @@ final class ConnectToVncTests: XCTestCase {
         app.buttons["Sign In"].tap()
         let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
         wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
-        let notNow = app.buttons["Not Now"]
-        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        dismissSavePassword(app)
         sleep(2)
         let shot = XCUIScreen.main.screenshot()
         if let dir = ProcessInfo.processInfo.environment["LYNXRDP_TEST_SCREENSHOTS"] {

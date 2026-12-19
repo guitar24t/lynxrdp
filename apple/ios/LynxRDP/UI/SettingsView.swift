@@ -44,7 +44,7 @@ struct SettingsView: View {
                     Text("Touch")
                 } footer: {
                     Text(drag == .doubleTap
-                        ? "Tap, then touch again and move: the button is held until you lift your finger. A quick double tap still double-clicks."
+                        ? "Tap, then touch again and move: the button is held until you lift your finger. A quick double tap still double-clicks. A single tap clicks a moment after you lift, once it is clear no drag follows."
                         : "Press and hold a moment, then move: the button is held until you lift your finger.")
                 }
                 Section {
