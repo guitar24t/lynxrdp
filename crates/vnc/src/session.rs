@@ -90,6 +90,9 @@ pub enum Input {
 /// queue thousands of clicks.
 const MAX_NOTCHES: i32 = 20;
 
+/// How long connecting waits for the first picture.
+const FIRST_PICTURE: Duration = Duration::from_secs(3);
+
 /// How often the server is asked for what changed: its pictures' rate at
 /// most.
 const REFRESH: Duration = Duration::from_millis(25);
@@ -655,8 +658,10 @@ impl Session {
         }
     }
 
-    /// Take events until the desktop's size is known: vnc-rs tells it
-    /// first.
+    /// Take events until the desktop's size is known -- vnc-rs tells it
+    /// first -- and then until the first picture, briefly: a server that
+    /// resizes says so in the update that brings it, and whether it does
+    /// decides how the window is laid out, before the window exists.
     async fn first_size(&mut self, client: &rfb::VncClient, timeout: Duration) -> Result<()> {
         let deadline = tokio::time::Instant::now() + timeout;
         while self.shared.framebuffer().width() <= 1 {
@@ -664,6 +669,21 @@ impl Session {
                 .await
                 .map_err(|_| anyhow!("the server sent no desktop"))??;
             if let Err(reason) = self.event(client, event) {
+                bail!("{reason}");
+            }
+        }
+        let deadline = tokio::time::Instant::now() + FIRST_PICTURE;
+        while self
+            .shared
+            .dirty
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+        {
+            let Ok(event) = tokio::time::timeout_at(deadline, client.recv_event()).await else {
+                break;
+            };
+            if let Err(reason) = self.event(client, event?) {
                 bail!("{reason}");
             }
         }
