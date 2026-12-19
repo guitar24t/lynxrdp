@@ -3759,6 +3759,8 @@ dependencies = [
  "lynxrdp-rdp",
  "lynxrdp-rdp-testserver",
  "lynxrdp-ssh",
+ "lynxrdp-vnc",
+ "lynxrdp-vnc-testserver",
  "tempfile",
  "thiserror 2.0.21",
  "uniffi",

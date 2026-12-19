@@ -10,6 +10,7 @@ struct ConnectionEditor: View {
     @State private var sshPort: String
     @State private var remotePort: String
     @State private var rdpPort: String
+    @State private var vncPort: String
     /// What the last "forget" did.
     @State private var note: String?
     @State private var width: String
@@ -23,6 +24,7 @@ struct ConnectionEditor: View {
         _connection = State(initialValue: connection)
         _sshPort = State(initialValue: connection.sshPort.map(String.init) ?? "")
         _rdpPort = State(initialValue: connection.rdpPort.map(String.init) ?? "")
+        _vncPort = State(initialValue: connection.vncPort.map(String.init) ?? "")
         _remotePort = State(initialValue: connection.remotePort.map(String.init) ?? "")
         _width = State(initialValue: connection.width.map(String.init) ?? "")
         _height = State(initialValue: connection.height.map(String.init) ?? "")
@@ -35,13 +37,16 @@ struct ConnectionEditor: View {
                 Section {
                     Picker("Kind", selection: $connection.kind) {
                         Text("LynxRDP over SSH").tag(Connection.Kind.lynx)
-                        Text("Windows Remote Desktop").tag(Connection.Kind.windows)
+                        Text("Windows").tag(Connection.Kind.windows)
+                        Text("VNC").tag(Connection.Kind.vnc)
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("kind")
                 } footer: {
                     Text(connection.isWindows
                         ? "A Windows computer's own Remote Desktop, on your network or over a VPN. Turn it on in the computer's Settings > System > Remote Desktop. Sign in as Windows knows you: an account name, DOMAIN\\user, or a Microsoft account's e-mail address, with its password rather than the PIN."
+                        : connection.isVnc
+                        ? "A Mac's Screen Sharing -- turn it on in the Mac's Settings > General > Sharing, and sign in with your Mac account -- or any VNC server, with its VNC password."
                         : "A desktop on a Linux server running LynxRDP, reached over SSH.")
                 }
                 Section {
@@ -52,7 +57,7 @@ struct ConnectionEditor: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField(connection.isWindows ? "Windows account (optional)" : "User", text: $connection.user)
+                    TextField(userTitle, text: $connection.user)
                         .accessibilityIdentifier("user")
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
@@ -60,6 +65,10 @@ struct ConnectionEditor: View {
                     if connection.isWindows {
                         TextField("Port", text: $rdpPort, prompt: Text("3389"))
                             .accessibilityIdentifier("rdpPort")
+                            .keyboardType(.numberPad)
+                    } else if connection.isVnc {
+                        TextField("VNC port", text: $vncPort, prompt: Text("5900"))
+                            .accessibilityIdentifier("vncPort")
                             .keyboardType(.numberPad)
                     } else {
                         TextField("SSH port", text: $sshPort, prompt: Text("22"))
@@ -69,6 +78,8 @@ struct ConnectionEditor: View {
                 }
                 if connection.isWindows {
                     windowsSections
+                } else if connection.isVnc {
+                    vncSections
                 } else {
                     keySection
                 }
@@ -79,9 +90,11 @@ struct ConnectionEditor: View {
                         TextField("Height", text: $height)
                     }
                     .keyboardType(.numberPad)
-                    if !connection.isWindows {
+                    if connection.kind == .lynx {
                         TextField("LynxRDP port", text: $remotePort, prompt: Text("3390"))
                             .keyboardType(.numberPad)
+                    }
+                    if connection.usesSSH {
                         TextField("SSH options, one per line", text: $options, axis: .vertical)
                             .font(.system(.body, design: .monospaced))
                             .textInputAutocapitalization(.never)
@@ -129,6 +142,39 @@ struct ConnectionEditor: View {
         }
     }
 
+    private var userTitle: String {
+        switch connection.kind {
+        case .windows: "Windows account (optional)"
+        case .vnc: connection.throughSSH ? "Mac or SSH account" : "Mac account (optional)"
+        case .lynx: "User"
+        }
+    }
+
+    private var vncSections: some View {
+        Group {
+            Section {
+                Toggle("Through SSH", isOn: $connection.throughSSH)
+                    .accessibilityIdentifier("throughSSH")
+                if connection.throughSSH {
+                    TextField("SSH port", text: $sshPort, prompt: Text("22"))
+                        .accessibilityIdentifier("sshPort")
+                        .keyboardType(.numberPad)
+                }
+            } footer: {
+                Text("VNC itself is not encrypted, and nothing proves which computer answered. Through SSH it is, and the computer's host key is checked: a Mac needs Remote Login on too, in Settings > General > Sharing.")
+            }
+            if connection.throughSSH {
+                keySection
+            }
+            Section {
+                Toggle(rememberTitle, isOn: $connection.rememberPassword)
+                    .accessibilityIdentifier("rememberPassword")
+            } footer: {
+                Text("A remembered password is kept in this device's Keychain\(BiometryKind.current.map { ", behind \($0.name)," } ?? ""), for this connection only. Otherwise it is asked for each time.")
+            }
+        }
+    }
+
     private var rememberTitle: String {
         BiometryKind.current.map { "Remember the password (\($0.name))" } ?? "Remember the password"
     }
@@ -171,6 +217,7 @@ struct ConnectionEditor: View {
             c.sshPort = try port(sshPort, "SSH port")
             c.remotePort = try port(remotePort, "LynxRDP port")
             c.rdpPort = try port(rdpPort, "port")
+            c.vncPort = try port(vncPort, "VNC port")
             c.width = try number(width, "width")
             c.height = try number(height, "height")
         } catch let e as Problem {
@@ -189,7 +236,7 @@ struct ConnectionEditor: View {
             return
         }
         // Not remembering any more means forgetting what was remembered.
-        if !c.isWindows || !c.rememberPassword {
+        if !c.remembersPassword {
             PasswordKeychain.delete(for: c.id)
         }
         store.save(c)

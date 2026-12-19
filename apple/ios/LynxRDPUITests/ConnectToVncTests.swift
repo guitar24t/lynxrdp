@@ -1,0 +1,119 @@
+import XCTest
+
+/// The app, end to end, against a VNC server that is a Mac: add a VNC
+/// connection, give the Mac's account and password, see the desktop, turn
+/// the phone, disconnect.
+///
+/// Run by `test-vnc-server.sh`, which starts LynxRDP's VNC test server on
+/// this Mac as a Mac -- Apple's sign-in, the account rob, a test pattern
+/// with a green 32-pixel pointer -- and checks afterwards, from its log,
+/// that the client signed in as rob and never asked a Mac's screen to
+/// change size. Skips without `LYNXRDP_TEST_VNC_PORT`, as on CI.
+final class ConnectToVncTests: XCTestCase {
+    func testSignsInToAMacShowsItsScreenAndDisconnects() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let port = env["LYNXRDP_TEST_VNC_PORT"] else {
+            throw XCTSkip("LYNXRDP_TEST_VNC_PORT names a VNC server on this Mac: see test-vnc-server.sh")
+        }
+        let shots = env["LYNXRDP_TEST_SCREENSHOTS"]
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["LYNXRDP_DATA_DIR"] = "uitest-\(UUID().uuidString)"
+        app.launch()
+
+        app.buttons["Add a connection"].tap()
+        let vnc = app.buttons["VNC"]
+        XCTAssertTrue(vnc.waitForExistence(timeout: 5))
+        vnc.tap()
+        type("127.0.0.1", into: app.textFields["host"])
+        type(port, into: app.textFields["vncPort"])
+        app.navigationBars.buttons["Save"].tap()
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the saved connection is listed")
+        row.tap()
+
+        // A Mac: its account and password, both asked for, since the
+        // connection named no account.
+        let account = app.textFields["vnc-account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 30), "asked for the Mac's account")
+        account.tap()
+        account.typeText("rob")
+        let password = app.secureTextFields["vnc-password"]
+        password.tap()
+        password.typeText("pass")
+        save("1-mac-password", shots)
+        app.buttons["Sign In"].tap()
+
+        let connecting = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to'")).firstMatch
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: connecting)], timeout: 60)
+        XCTAssertFalse(app.staticTexts["Disconnected"].exists, "the session did not fail")
+        // iOS offers to save an account and password typed together in
+        // Passwords; that is the user's to choose, and not this test's.
+        let notNow = app.buttons["Not Now"]
+        if notNow.waitForExistence(timeout: 5) { notNow.tap() }
+        sleep(2)
+        save("2-portrait", shots)
+
+        // The Mac's pointer, a green square of 32 pixels at a Mac's 100%:
+        // 32 points across on any phone.
+        let expected = 32 * UIScreen.main.scale
+        let width = CGFloat(Self.greenWidth(XCUIScreen.main.screenshot()))
+        XCTAssertEqual(width, expected, accuracy: 4, "the pointer is \(width) pixels across")
+
+        // A Mac's screen stays its own size, zoomed to fit the phone turned.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        XCTAssertFalse(app.staticTexts["Disconnected"].exists, "still connected after turning")
+        save("3-landscape", shots)
+
+        XCTAssertFalse(app.buttons["Send Ctrl+Alt+Del"].exists, "a Mac has no Ctrl+Alt+Del")
+        app.buttons["Disconnect"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func type(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "\(field) exists")
+        field.tap()
+        field.typeText(text)
+    }
+
+    /// How many pixels across the screen's pure green is: the pointer.
+    private static func greenWidth(_ shot: XCUIScreenshot) -> Int {
+        guard let image = shot.image.cgImage else { return 0 }
+        let (w, h) = (image.width, image.height)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return 0 }
+        var (left, right) = (w, -1)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                if pixels[i] < 100 && pixels[i + 1] > 180 && pixels[i + 2] < 100 {
+                    left = min(left, x)
+                    right = max(right, x)
+                }
+            }
+        }
+        return right < left ? 0 : right - left + 1
+    }
+
+    private func save(_ name: String, _ dir: String?) {
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let dir {
+            try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+}

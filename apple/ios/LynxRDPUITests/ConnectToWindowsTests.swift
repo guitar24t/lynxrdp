@@ -22,7 +22,7 @@ final class ConnectToWindowsTests: XCTestCase {
         app.launch()
 
         app.buttons["Add a connection"].tap()
-        let windows = app.buttons["Windows Remote Desktop"]
+        let windows = app.buttons["Windows"]
         XCTAssertTrue(windows.waitForExistence(timeout: 5))
         windows.tap()
         type("127.0.0.1", into: app.textFields["host"])

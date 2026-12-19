@@ -308,6 +308,33 @@ struct PromptSheet: View {
                     } footer: {
                         Text("Kept only if this connection is set to remember it, in this device's Keychain.")
                     }
+                case .vncPassword(let endpoint, let given, let retry):
+                    Section {
+                        if given?.isEmpty == true {
+                            TextField("Your account on the Mac", text: $account)
+                                .textContentType(.username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .accessibilityIdentifier("vnc-account")
+                        }
+                        SecureField("Password", text: $text)
+                            .textContentType(.password)
+                            .focused($focused)
+                            .accessibilityIdentifier("vnc-password")
+                            .onSubmit(signIn)
+                    } header: {
+                        if retry {
+                            Text(given == nil ? "That password was refused. Try again." : "The Mac refused that account or password. Try again.")
+                        } else if let given {
+                            Text("\(given.isEmpty ? "Your account" : given) on the Mac at \(endpoint)")
+                        } else {
+                            Text("The VNC password for \(endpoint)")
+                        }
+                    } footer: {
+                        Text(given == nil
+                            ? "VNC is not encrypted unless this connection goes through SSH. The password is kept only if the connection is set to remember it."
+                            : "Your Mac account's name and password, as Screen Sharing asks. Kept only if this connection is set to remember it, in this device's Keychain.")
+                    }
                 }
             }
             .navigationTitle(title)
@@ -322,7 +349,7 @@ struct PromptSheet: View {
                         Button("Continue") { center.answer(text: text) }
                     case .hostKey, .certificate:
                         Button("Trust") { center.answer(trusted: true) }
-                    case .windowsPassword:
+                    case .windowsPassword, .vncPassword:
                         Button("Sign In", action: signIn)
                     }
                 }
@@ -336,6 +363,7 @@ struct PromptSheet: View {
         switch request.kind {
         case .hostKey, .certificate: "Trust this computer?"
         case .windowsPassword: "Windows Password"
+        case .vncPassword(_, let account, _): account == nil ? "VNC Password" : "Mac Password"
         case .secret: "SSH"
         }
     }

@@ -35,7 +35,7 @@ trap 'kill $server 2>/dev/null' EXIT
 for _ in $(seq 50); do grep -q '^listening' "$log" && break; sleep 0.2; done
 
 cd "$here"
-[ -d Generated/LynxRDPCore.xcframework ] || ./build-rust.sh
+[ -e Generated/liblynxrdp_mobile.a ] || ./build-rust.sh
 xcodegen generate --quiet
 TEST_RUNNER_LYNXRDP_TEST_RDP_PORT="$port" \
 TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \

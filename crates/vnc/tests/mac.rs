@@ -8,7 +8,8 @@
 //!     [LYNXRDP_TEST_MAC_HOST=127.0.0.1] cargo test -p lynxrdp-vnc --test mac -- --ignored --nocapture
 //! ```
 //!
-//! CI's `mac-vnc` job runs it against the runner's own Screen Sharing.
+//! CI's `mac-vnc` job runs it against the runner's own Screen Sharing,
+//! whose screen is blank: `LYNXRDP_TEST_MAC_BLANK_SCREEN` says so.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -83,6 +84,10 @@ fn signs_in_to_a_macs_screen_sharing_with_an_account() {
         "{colours} colours on the screen; resizes: {}",
         client.can_resize()
     );
-    assert!(colours >= 8, "the screen arrived ({colours} colours)");
+    // A CI runner's Mac has no display of its own, and shows a blank
+    // screen: there the sign-in and the screen's size are what is checked.
+    if std::env::var_os("LYNXRDP_TEST_MAC_BLANK_SCREEN").is_none() {
+        assert!(colours >= 8, "the screen arrived ({colours} colours)");
+    }
     client.disconnect();
 }

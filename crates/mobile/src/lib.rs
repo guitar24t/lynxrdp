@@ -106,6 +106,16 @@ pub trait Questions: Send + Sync {
     /// `user` is the account, or empty when none was given -- then the
     /// reply names it. `None` cancels.
     fn password(&self, endpoint: String, user: String, retry: bool) -> Option<PasswordReply>;
+    /// A VNC server's password; `retry` when the last was refused. For a
+    /// Mac, `account` is its account (empty if not known), which the reply
+    /// may change; `None` is any other server, which has a password and no
+    /// account. `None` cancels.
+    fn vnc_password(
+        &self,
+        endpoint: String,
+        account: Option<String>,
+        retry: bool,
+    ) -> Option<PasswordReply>;
 }
 
 /// A Remote Desktop certificate the user is asked to trust.
@@ -204,6 +214,8 @@ pub enum Protocol {
     Lynx,
     /// A Windows computer's own Remote Desktop.
     Rdp,
+    /// A VNC server: a Mac's Screen Sharing, or any other.
+    Vnc,
 }
 
 /// Where to connect.
@@ -235,6 +247,11 @@ pub struct ConnectionSettings {
     /// Where Remote Desktop certificates trusted on first use are pinned, in
     /// the app's container.
     pub pins_path: String,
+    /// The VNC server's port; `None` is 5900.
+    pub vnc_port: Option<u16>,
+    /// Reach the VNC server through SSH to the host -- `user`, the SSH port
+    /// and options, and the identity -- at the host's own `127.0.0.1`.
+    pub through_ssh: bool,
 }
 
 impl std::fmt::Debug for ConnectionSettings {
@@ -329,6 +346,30 @@ impl lynxrdp_rdp::Questions for AppRdpQuestions {
     }
 }
 
+/// A VNC server's question, put to the user by the app.
+struct AppVncQuestions(Arc<dyn Questions>);
+
+impl lynxrdp_vnc::Questions for AppVncQuestions {
+    fn password(
+        &self,
+        endpoint: &str,
+        account: Option<&str>,
+        retry: bool,
+    ) -> Option<lynxrdp_vnc::PasswordQuestionAnswer> {
+        let reply =
+            self.0
+                .vnc_password(endpoint.to_string(), account.map(str::to_string), retry)?;
+        Some(lynxrdp_vnc::PasswordQuestionAnswer {
+            account: account.map(|given| reply.user.unwrap_or_else(|| given.to_string())),
+            answer: lynxrdp_vnc::PasswordAnswer {
+                password: Zeroizing::new(reply.password),
+                // The app's, as for Remote Desktop.
+                remember: false,
+            },
+        })
+    }
+}
+
 // ---- the session -------------------------------------------------------
 
 /// A connected remote desktop.
@@ -411,6 +452,41 @@ impl RemoteDesktop {
         )
     }
 
+    /// Connect to a VNC server: directly, or through SSH as a LynxRDP
+    /// session connects, with the app's key and known_hosts. A Mac is asked
+    /// for its account and password, any other server for its password.
+    fn connect_vnc(
+        settings: ConnectionSettings,
+        identity: Option<Identity>,
+        questions: Arc<dyn Questions>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Self>> {
+        let mut target = if settings.through_ssh {
+            let mut target = lynxrdp_vnc::VncTarget::new("127.0.0.1");
+            target.via = lynxrdp_vnc::Via::Ssh {
+                target: Box::new(self::target(&settings, identity.as_ref())?),
+                prompter: Arc::new(AppQuestions(Arc::clone(&questions))),
+            };
+            target
+        } else {
+            lynxrdp_vnc::VncTarget::new(settings.host.trim())
+        };
+        target.port = settings.vnc_port.unwrap_or(lynxrdp_vnc::DEFAULT_PORT);
+        target.account = settings.user.trim().to_string();
+        target.password = settings.password.clone().map(Zeroizing::new);
+        if let (Some(w), Some(h)) = (settings.width, settings.height) {
+            (target.width, target.height) = (w.into(), h.into());
+        }
+        target.timeout = CONNECT_TIMEOUT;
+        let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+        let wake: lynxrdp_vnc::Waker = Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        });
+        let questions: Arc<dyn lynxrdp_vnc::Questions> = Arc::new(AppVncQuestions(questions));
+        let client = lynxrdp_vnc::VncClient::connect(target, questions, Some(wake))?;
+        Self::start(Remote::vnc(client), None, wake_rx, events)
+    }
+
     /// Deliver events for a connected remote desktop, on a thread of its own.
     fn start(
         remote: Remote,
@@ -463,6 +539,9 @@ impl RemoteDesktop {
         init_logging();
         if settings.protocol == Protocol::Rdp {
             return Self::connect_rdp(settings, questions, events);
+        }
+        if settings.protocol == Protocol::Vnc {
+            return Self::connect_vnc(settings, identity, questions, events);
         }
         let target = target(&settings, identity.as_ref())?;
         let prompter: Arc<dyn Prompter> = Arc::new(AppQuestions(questions));
@@ -570,13 +649,28 @@ impl RemoteDesktop {
         lock(&self.client).is_rdp()
     }
 
+    /// Whether this is a VNC server.
+    pub fn is_vnc(&self) -> bool {
+        lock(&self.client).is_vnc()
+    }
+
+    /// Whether the remote screen follows a requested size. A Mac's, over
+    /// VNC, does not: it is shown at its own size, and zoomed to fit.
+    pub fn can_resize(&self) -> bool {
+        lock(&self.client).info().features & lynxrdp_proto::message::features::RESIZE != 0
+    }
+
     /// The Windows account and password that signed in, for the app to keep
     /// in its Keychain when the user chose to remember it. `None` for a
     /// LynxRDP session, which never has a password to keep.
     pub fn signed_in(&self) -> Option<PasswordReply> {
         let remote = lock(&self.client);
-        let client = remote.rdp_client()?;
-        let (user, password) = client.credentials();
+        let (user, password) = match (remote.rdp_client(), remote.vnc_client()) {
+            (Some(client), _) => client.credentials(),
+            // A Mac's account, or empty for a server with only a password.
+            (_, Some(client)) => client.credentials(),
+            _ => return None,
+        };
         Some(PasswordReply {
             user: Some(user.to_string()),
             password: password.to_string(),
@@ -877,6 +971,18 @@ mod tests {
                 password: "pass".into(),
             })
         }
+        fn vnc_password(
+            &self,
+            _endpoint: String,
+            account: Option<String>,
+            _retry: bool,
+        ) -> Option<PasswordReply> {
+            assert_eq!(account.as_deref(), Some(""), "a Mac, with no account yet");
+            Some(PasswordReply {
+                user: Some("rob".into()),
+                password: "pass".into(),
+            })
+        }
     }
 
     impl SessionEvents for Recorder {
@@ -894,6 +1000,69 @@ mod tests {
         fn ended(&self, reason: String) {
             *lock(&self.ended) = Some(reason);
         }
+    }
+
+    #[test]
+    fn a_mac_connects_over_vnc_through_the_same_object() {
+        let server = lynxrdp_vnc_testserver::Server::start(lynxrdp_vnc_testserver::Options {
+            auth: lynxrdp_vnc_testserver::Auth::Apple,
+            user: "rob".into(),
+            password: "pass".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let settings = ConnectionSettings {
+            protocol: Protocol::Vnc,
+            host: "127.0.0.1".into(),
+            user: String::new(),
+            ssh_port: None,
+            remote_port: None,
+            ssh_options: Vec::new(),
+            width: None,
+            height: None,
+            known_hosts_path: String::new(),
+            rdp_port: None,
+            password: None,
+            scale: 100,
+            sound: false,
+            pins_path: String::new(),
+            vnc_port: Some(server.addr().port()),
+            through_ssh: false,
+        };
+        let app = Arc::new(Recorder::default());
+        let desktop = RemoteDesktop::connect(settings, None, app.clone(), app.clone()).unwrap();
+        assert!(desktop.is_vnc() && !desktop.is_windows());
+        assert!(!desktop.can_resize(), "a Mac's screen is its own size");
+        assert_eq!(
+            desktop.size(),
+            ScreenSize {
+                width: 1024,
+                height: 768
+            }
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while *lock(&app.frames) < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(*lock(&app.frames) >= 3, "frames arrive");
+        let px = desktop.pixels(100, 400, 1, 1);
+        assert!(px[2] > 150 && px[0] < 80, "red: {px:?}");
+        let signed_in = desktop.signed_in().unwrap();
+        assert_eq!(
+            (signed_in.user.as_deref(), signed_in.password.as_str()),
+            (Some("rob"), "pass"),
+            "the account the user gave, for the Keychain"
+        );
+        // A hardware key goes as its keysym.
+        desktop.key_usage(0x14, u32::from('q'), true);
+        assert!(server
+            .wait_for(Duration::from_secs(10), |o| *o
+                == lynxrdp_vnc_testserver::Observed::Key {
+                    keysym: u32::from('q'),
+                    down: true
+                })
+            .is_some());
+        desktop.disconnect();
     }
 
     #[test]
@@ -924,6 +1093,8 @@ mod tests {
             scale: 200,
             sound: false,
             pins_path: dir.path().join("rdp_hosts").display().to_string(),
+            vnc_port: None,
+            through_ssh: false,
         };
         let app = Arc::new(Recorder::default());
         let desktop = RemoteDesktop::connect(settings, None, app.clone(), app.clone()).unwrap();
@@ -985,6 +1156,8 @@ mod tests {
             scale: 100,
             sound: true,
             pins_path: "/app/rdp_hosts".into(),
+            vnc_port: None,
+            through_ssh: false,
         };
         let t = target(
             &settings,

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Test the iOS app against a VNC server that is a Mac, in the Simulator.
+#
+#   ./test-vnc-server.sh [simulator id]
+#
+# Starts LynxRDP's VNC test server on this Mac as a Mac would answer
+# (crates/vnc-testserver: Apple's sign-in as rob/pass, a test pattern, a
+# green pointer, a screen that does not resize), runs ConnectToVncTests
+# against it, and then checks the server's log: the app must have signed in
+# with Apple's sign-in as rob, and never asked a Mac's screen to change
+# size. Screenshots of each step are left in build/vnc-test-screenshots.
+set -eu
+
+here="$(cd "$(dirname "$0")" && pwd)"
+# Cargo where rustup puts it, as build-rust.sh finds it.
+PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:$PATH"
+root="$(cd "$here/../.." && pwd)"
+device="${1:-$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+for runtime, devices in json.load(sys.stdin)["devices"].items():
+    if "iOS" in runtime:
+        for d in devices:
+            if d["name"].startswith("iPhone"):
+                print(d["udid"]); sys.exit()
+sys.exit("no iPhone simulator")')}"
+shots="$here/build/vnc-test-screenshots"
+log="$here/build/vnc-test-server.log"
+rm -rf "$shots" && mkdir -p "$shots"
+
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+(cd "$root" && cargo build -q -p lynxrdp-vnc-testserver)
+"$root/target/debug/lynxrdp-vnc-testserver" --bind "127.0.0.1:$port" --auth apple --user rob --pass pass > "$log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null' EXIT
+for _ in $(seq 50); do grep -q '^listening' "$log" && break; sleep 0.2; done
+
+cd "$here"
+[ -e Generated/liblynxrdp_mobile.a ] || ./build-rust.sh
+xcodegen generate --quiet
+TEST_RUNNER_LYNXRDP_TEST_VNC_PORT="$port" \
+TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
+    xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+        -destination "id=$device" -derivedDataPath build/dd \
+        CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+        -only-testing:LynxRDPUITests/ConnectToVncTests
+
+grep -q 'SignedIn { method: "apple", user: "rob" }' "$log" \
+    || { echo "the app did not sign in with a Mac's account:"; cat "$log"; exit 1; }
+if grep -q 'Layout' "$log"; then
+    echo "a Mac's screen was asked to change size:"; grep 'Layout' "$log"; exit 1
+fi
+echo "signed in to the Mac as rob; its screen was left its own size"
+echo "screenshots: $shots"
