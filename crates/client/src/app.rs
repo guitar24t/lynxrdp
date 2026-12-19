@@ -378,6 +378,11 @@ fn classify(reason: &str) -> Fate {
     if FATAL.iter().any(|f| lower.contains(f)) {
         return Fate::Fatal;
     }
+    // A terminal whose program ended, or was detached from: starting it
+    // again unasked would undo what the user just did.
+    if crate::terminal::program_ended(reason) {
+        return Fate::Fatal;
+    }
     Fate::Retry
 }
 
@@ -753,10 +758,18 @@ impl App {
     }
 
     fn init_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let (w, h) = self.client.size();
         let monitor = event_loop
             .primary_monitor()
             .or_else(|| event_loop.available_monitors().next());
+        if self.client.is_terminal() {
+            // A terminal's text is drawn at the display's own size, so its
+            // picture is made the size it will be shown at before the window
+            // is made the size of the picture.
+            self.client.set_scale(windows_scale(
+                monitor.as_ref().map_or(1.0, |m| m.scale_factor()),
+            ));
+        }
+        let (w, h) = self.client.size();
         // There is no window yet to ask which display it will open on, so the
         // primary monitor stands in and the answer is checked below. Getting
         // it right the first time matters more than it looks: the window is
@@ -866,7 +879,11 @@ impl App {
         let surface = softbuffer::Surface::new(&context, window.clone())
             .map_err(|e| anyhow::anyhow!("softbuffer surface: {e}"))?;
         window.set_cursor_visible(!self.uses_local_cursor());
-        let gui = crate::transfer_panel::Gui::new(&window);
+        let mut gui = crate::transfer_panel::Gui::new(&window);
+        if self.client.is_terminal() {
+            window.set_cursor(winit::window::CursorIcon::Text);
+            gui.idle_cursor = eframe::egui::CursorIcon::Text;
+        }
         self.gfx = Some(Gfx {
             window,
             surface,

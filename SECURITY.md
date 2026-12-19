@@ -231,6 +231,43 @@ Signing in:
   plain ASCII is sent, since what the protocol carries (Latin-1) is not what
   the library writes, and the user is told when something was replaced.
 
+## Terminals over SSH, and rterm
+
+A terminal connection (`--terminal`, or **SSH terminal** in the connection
+manager) is a session channel of the same built-in SSH connection a
+LynxRDP desktop makes, with a terminal on it: the same host key checks,
+keys, agent, `~/.ssh/config` and questions, and nothing else to trust.
+What it adds is what any terminal has to answer for:
+
+* **What the host's programs write is drawn, not run.** The emulator
+  (`crates/term`, on alacritty_terminal) interprets the escape sequences in
+  the output: colours, cursor movement, the title. Those that ask the
+  terminal something -- where the cursor is, what colours it uses, how big
+  it is -- are answered on the same channel, as xterm answers them; none
+  reads a file, starts a program or reaches the network on this side.
+* **A program on the host can put text on this computer's clipboard** with
+  OSC 52, as rterm, tmux and vim do to copy across SSH. That is a host
+  writing to your clipboard, so it follows the connection's **Share the
+  clipboard**: off, nothing is copied. It cannot read the clipboard -- the
+  query form of OSC 52 is ignored -- and nothing is pasted unless you paste
+  it.
+* **Paste** is bracketed when the program asks (`ESC [200~` ... `ESC
+  [201~`), so a shell can tell pasted text from typed text and not run a
+  pasted line on its own; an end marker inside the pasted text is removed,
+  so the text cannot end the bracketing early and type the rest.
+* **rterm** ("Use rterm sessions", `--rterm`): connecting runs `rterm ls
+  --json` on the host to list its sessions and `rterm attach NAME` to join
+  one, as rterm-connect does. A name typed for a new session is checked
+  on this side against rterm's own rule (letters, digits and `-_.@+`, not
+  starting with `-` or `.`), and every argument, listed names included, is
+  quoted for the remote shell, so a name cannot become a command. The sessions are the host account's own, on the host; a
+  session's screen, scrollback and the programs in it stay there when the
+  window closes, which is the point of them, and anyone who can sign in as
+  that account can attach to them.
+* rterm's file transfers (`rterm get`, `rterm put`) are not offered: the
+  client opens no channel for them and runs nothing on the host to serve
+  them.
+
 ## Local users on the client
 
 The client opens local endpoints of its own while it is running, and the

@@ -290,6 +290,16 @@ developer's real sessions, which a test must never list, attach to or kill.
 Over SSH, rterm may not be on the command's PATH (Homebrew's is not, on a
 Mac); the tests run it by its path, as `Rterm::at_path` does.
 
+On the desktop a terminal is `Remote::Terminal` (`crates/core/src/terminal.rs`),
+drawn by `crates/term` into a framebuffer so the session window shows it as
+it shows a desktop. Two things to keep: a reason that a terminal's *program*
+ended starts with `terminal::PROGRAM_ENDED`, which the window reads as "do
+not reconnect" -- reattaching straight after the user detached from rterm
+would undo what they did -- and `PtyEvent::Lost`, not `Closed`, is the one
+that means the link went. To look at what the renderer draws, render a
+`Terminal` and write its framebuffer to a PNG; the window itself cannot be
+screenshotted from a shell without the Screen Recording permission.
+
 **The VNC client is `crates/vnc`** (`lynxrdp-vnc`, on vnc-rs). Its tests
 run against `crates/vnc-testserver`, LynxRDP's own RFB server, and in CI
 against TigerVNC's Xvnc. What vnc-rs does that has to be worked around:

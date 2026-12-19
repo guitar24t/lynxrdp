@@ -403,6 +403,46 @@ channel as a tokio stream, pumped by the SSH connection's runtime):
 serves a Mac's sign-in: the three sign-ins, Raw, ZRLE and Tight's JPEG, a
 rich cursor, and fixed or resizable. A test fixture, never shipped.
 
+## Terminals
+
+A terminal connection is a program on the host -- the account's shell, or
+`rterm attach NAME` -- on a session channel of the built-in SSH connection
+with a pseudo-terminal (`Session::open_pty` in `crates/ssh/src/pty.rs`).
+A pump task on the connection's runtime turns the channel into
+`PtyEvent`s -- output, the exit status, and whether the host closed the
+channel (`Closed`) or the connection went with it open (`Lost`) -- and
+takes writes and window-size changes the other way.
+
+On the desktop the terminal is another `Remote` (`crates/core/src/
+terminal.rs`), so it is shown by the same session window as a desktop, with
+its fullscreen, bar, resizing and reconnecting:
+
+* `crates/term` (`lynxrdp-term`) is the terminal: alacritty_terminal's
+  emulator fed the output, and a renderer that draws its grid into a
+  `Framebuffer` -- glyphs from Hack, egui's monospace font, and for what
+  Hack lacks the system's own fonts, rasterised by ab_glyph and cached --
+  redrawing only the rows the emulator reports changed, and the ones the
+  cursor left. Keys become xterm's sequences for the modes the program set;
+  the mouse is reported if the program asked, and otherwise selects.
+* A reader thread feeds the output in, answers what the emulator is asked
+  on the channel, and tells the window a frame is ready, coalesced as Remote
+  Desktop's are. OSC 52 copies arrive as `ClientEvent::Clipboard`; the
+  window's clipboard text, which it already sends a desktop, is what a paste
+  types.
+* The text is drawn at the display's pixels: the window magnifies by 1, and
+  the display's scale sets the font size, keeping the grid when it changes.
+  A window resize becomes a grid size and a window-change request.
+* A program that ends -- the shell exits, or rterm is detached from --
+  ends the session with a reason the window does not reconnect after
+  (`terminal::program_ended`); a lost connection is redialled as any other
+  is, and for rterm that attaches to the same session, chosen once.
+
+`crates/rterm` (`lynxrdp-rterm`) is rterm-connect's host side: `rterm ls
+--json`, or the table of an rterm that has no `--json`, read over an exec
+channel; the paths an MSI install uses on a Windows host; and the quoted
+attach command. Which session is asked with `Prompter::choose`, a list in
+the same helper window or broker that asks SSH's questions.
+
 ## Mobile apps
 
 The iOS app (and the Android one to come) is a view over `crates/mobile`, a
@@ -490,6 +530,14 @@ scheme need not be a flag day.
   `xvnc.rs` against TigerVNC's Xvnc in CI, and `mac.rs` -- in CI's
   `mac-vnc` job, if the runner allows Screen Sharing, or by hand -- against
   a real Mac's.
+* `crates/rterm/tests/e2e.rs` runs a shell and the real `rterm` over a
+  private sshd -- a terminal's size and resizing, the exit status, a host
+  without rterm, and listing, attaching, detaching and attaching again --
+  with `RTERM_SOCKET_DIR` pointed at a directory of the test's own, so the
+  sessions of whoever runs it are never listed or touched.
+  `crates/core/tests/terminal_remote.rs` drives the same through `Remote`,
+  as the window does: keys to the screen, a resize, the reason a session
+  ended, and reattaching on redial without asking again.
 * CI builds the client on Windows, macOS (Apple Silicon) and Linux
   (x86_64, aarch64), builds the `.deb`/`.rpm`, installs the `.deb` and
   checks the service starts.

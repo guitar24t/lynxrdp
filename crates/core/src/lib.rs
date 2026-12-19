@@ -15,4 +15,5 @@ pub const CLIENT_NAME: &str = concat!("LynxRDP client/", env!("CARGO_PKG_VERSION
 pub mod connection;
 mod outbound;
 pub mod remote;
+pub mod terminal;
 pub mod tunnel;

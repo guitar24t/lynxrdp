@@ -353,6 +353,9 @@ pub struct Gui {
     state: egui_winit::State,
     renderer: Renderer,
     repaint_at: Option<Instant>,
+    /// The pointer where these controls want no particular one: the system
+    /// arrow over a desktop, an I-beam over a terminal's text.
+    pub idle_cursor: egui::CursorIcon,
 }
 pub(crate) struct Prepared {
     output: egui::FullOutput,
@@ -376,6 +379,7 @@ impl Gui {
             ctx,
             state,
             renderer: Renderer::default(),
+            idle_cursor: egui::CursorIcon::Default,
             repaint_at: None,
         }
     }
@@ -414,8 +418,11 @@ impl Gui {
                     });
             }
         });
-        self.state
-            .handle_platform_output(window, output.platform_output.clone());
+        let mut platform = output.platform_output.clone();
+        if platform.cursor_icon == egui::CursorIcon::Default {
+            platform.cursor_icon = self.idle_cursor;
+        }
+        self.state.handle_platform_output(window, platform);
         let delay = output
             .viewport_output
             .get(&egui::ViewportId::ROOT)

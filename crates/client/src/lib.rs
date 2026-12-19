@@ -52,6 +52,7 @@ pub mod askpass;
 pub mod clipchange;
 pub use lynxrdp_core::connection;
 pub use lynxrdp_core::remote;
+pub use lynxrdp_core::terminal;
 pub mod connect;
 pub mod console;
 pub mod credentials;
