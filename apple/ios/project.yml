@@ -15,6 +15,9 @@ settings:
     # The Rust build phase writes outside the files it declares, which a
     # sandboxed script may not.
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    # The Rust core's C module, which LynxRDPCore.swift imports, and so
+    # every target that imports the app.
+    SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/headers
 targets:
   LynxRDP:
     type: application
@@ -70,9 +73,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.guitar24t.lynxrdp
-        # The Rust core's C module, which LynxRDPCore.swift imports, and its
-        # library.
-        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/headers
+        # The Rust core's library.
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/Generated
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
