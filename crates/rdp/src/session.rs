@@ -167,9 +167,12 @@ impl RdpClient {
                                 password: connected.password.clone(),
                                 remember: connected.remember,
                             };
-                            let _ = ready_tx.send(Ok(signed_in));
+                            // The session sizes the framebuffer: before
+                            // `connect` returns, so its caller's first look
+                            // at the size is the desktop's.
                             let session =
                                 Session::new(connected, task_shared, report_tx, target.clipboard);
+                            let _ = ready_tx.send(Ok(signed_in));
                             session.run(command_rx).await;
                         }
                         Err(error) => {

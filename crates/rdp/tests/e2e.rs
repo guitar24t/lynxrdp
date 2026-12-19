@@ -148,6 +148,11 @@ fn nla_signs_in_after_trusting_the_certificate_and_the_desktop_draws() {
     let fixture = Fixture::start(Options::default());
     let answers = Answers::new(true, &["pass"]);
     let mut client = RdpClient::connect(fixture.target(), answers.clone(), None).expect("connect");
+    assert_eq!(
+        client.size(),
+        (1024, 768),
+        "the desktop's size as soon as connect returns"
+    );
     wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
 
     // The pipeline uses H.264 exactly when this machine can decode it -- and
