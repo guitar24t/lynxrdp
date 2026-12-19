@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import UIKit
@@ -39,24 +40,35 @@ final class SessionModel {
 
     var isLive: Bool { state == .connected || state == .connecting }
 
-    /// Connect, asking for a desktop of `size` pixels. Returns at once; the
-    /// work, prompts included, happens off the main thread.
-    func connect(size: (UInt16, UInt16)) {
+    /// Connect, asking for a desktop of `size` pixels at `scale` percent
+    /// (Windows' display scaling; a LynxRDP session ignores it). Returns at
+    /// once; the work, prompts included, happens off the main thread.
+    func connect(size: (UInt16, UInt16), scale: UInt32 = 100) {
         state = .connecting
+        renderer?.setDesktopScale(connection.isWindows ? scale : 100)
         stalledSeconds = 0
         let connection = self.connection
         let keyName = self.keyName ?? "your key"
         let bridge = self.bridge
         let questions = AppQuestions(center: prompts)
+        if connection.isWindows && connection.sound {
+            Self.playSound(true)
+        }
         Task.detached(priority: .userInitiated) {
             do {
                 var identity: Identity?
-                if let keyID = connection.keyID {
+                if !connection.isWindows, let keyID = connection.keyID {
                     // May ask for Face ID, so not on the main thread.
                     let data = try Keychain.load(id: keyID, reason: "Use \(keyName) to connect")
                     identity = Identity(privateKey: String(decoding: data, as: UTF8.self), passphrase: nil)
                 }
+                // A remembered Windows password, behind Touch ID or Face ID.
+                // Cancelled or missing, it is asked for instead.
+                let remembered = connection.isWindows && connection.rememberPassword
+                    ? PasswordKeychain.load(for: connection.id, reason: "Sign in to \(connection.title)")
+                    : nil
                 let settings = ConnectionSettings(
+                    protocol: connection.isWindows ? .rdp : .lynx,
                     host: connection.host,
                     user: connection.user,
                     sshPort: connection.sshPort,
@@ -64,11 +76,23 @@ final class SessionModel {
                     sshOptions: connection.sshOptions,
                     width: size.0,
                     height: size.1,
-                    knownHostsPath: AppFiles.knownHosts.path
+                    knownHostsPath: AppFiles.knownHosts.path,
+                    rdpPort: connection.rdpPort,
+                    password: remembered,
+                    scale: scale,
+                    sound: connection.sound,
+                    pinsPath: AppFiles.rdpPins.path
                 )
                 let desktop = try RemoteDesktop.connect(
                     settings: settings, identity: identity, questions: questions, events: bridge)
                 bridge.attach(desktop)
+                // Signed in: keep the password if the user asked, and it is
+                // not the one just read back.
+                if remembered == nil || desktop.signedIn()?.password != remembered,
+                   connection.isWindows, connection.rememberPassword,
+                   let signedIn = desktop.signedIn() {
+                    PasswordKeychain.store(signedIn.password, for: connection.id)
+                }
                 await MainActor.run {
                     self.desktop = desktop
                     if self.state == .connecting { self.state = .connected }
@@ -81,9 +105,42 @@ final class SessionModel {
         }
     }
 
+    /// Whether this is a Windows computer's Remote Desktop.
+    var isWindows: Bool { connection.isWindows }
+
+    /// Ask for a different desktop size, as when the screen turns.
+    func requestResize(width: UInt16, height: UInt16) {
+        desktop?.requestResize(width: width, height: height)
+    }
+
+    /// Ctrl+Alt+Del, for a Windows computer.
+    func ctrlAltDel() {
+        desktop?.ctrlAltDel()
+    }
+
+    /// The computer's sound plays through the app's audio session, which
+    /// is set up for playback while a Windows session with sound is open,
+    /// mixing with other apps' audio rather than stopping it.
+    nonisolated static func playSound(_ on: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if on {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setActive(true)
+            } else {
+                try session.setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        } catch {
+            NSLog("LynxRDP: audio session: \(error)")
+        }
+    }
+
     /// Leave the desktop running on the server and close the connection.
     func disconnect() {
         prompts.cancelAll()
+        if connection.isWindows && connection.sound {
+            Self.playSound(false)
+        }
         bridge.detach()
         let desktop = self.desktop
         self.desktop = nil

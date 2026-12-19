@@ -170,8 +170,13 @@ impl RdpClient {
                             // The session sizes the framebuffer: before
                             // `connect` returns, so its caller's first look
                             // at the size is the desktop's.
-                            let session =
-                                Session::new(connected, task_shared, report_tx, target.clipboard);
+                            let session = Session::new(
+                                connected,
+                                task_shared,
+                                report_tx,
+                                target.clipboard,
+                                target.scale,
+                            );
                             let _ = ready_tx.send(Ok(signed_in));
                             session.run(command_rx).await;
                         }
@@ -356,10 +361,14 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
     let endpoint = target.endpoint();
     let pins = CertificatePins::new(&target.pins);
     let mut user = target.user.clone();
-    let mut password = target.password.clone();
+    let mut secret = target.password.clone();
+    // The forms of the account still to try with this password: as typed,
+    // then -- for an e-mail address -- as a Microsoft account.
+    let mut forms: Option<Vec<String>> = None;
     let mut remember = false;
-    let mut retry = false;
-    for _attempt in 0..3 {
+    let mut refused = false;
+    let mut asked = 0;
+    loop {
         let tcp = tokio::time::timeout(
             target.timeout,
             TcpStream::connect((target.host.as_str(), target.port)),
@@ -406,25 +415,35 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
         let stream: Box<dyn AsyncReadWrite> = Box::new(tls);
         let mut framed = TokioFramed::new_with_leftover(stream, leftover);
 
-        // Only now, with the computer's identity checked, the password.
-        let secret = match password.take() {
-            Some(secret) => secret,
+        // Only now, with the computer's identity checked, the password:
+        // asked for, or asked for again once every form of the account
+        // has been refused with the last one.
+        let password = match secret.clone() {
+            Some(password) => password,
             None => {
+                if asked == 3 {
+                    bail!("{endpoint} refused the password three times");
+                }
+                asked += 1;
                 let (account, _) = crate::target::split_account(&user);
                 let answer = questions
-                    .password(&endpoint, &account, retry)
+                    .password(&endpoint, &account, refused)
                     .ok_or(Cancelled)?;
                 if let Some(changed) = answer.user {
                     user = changed;
                 }
                 remember = answer.answer.remember;
+                forms = None;
+                secret = Some(answer.answer.password.clone());
                 answer.answer.password
             }
         };
-        let (account, domain) = crate::target::split_account(&user);
+        let remaining = forms.get_or_insert_with(|| crate::target::account_forms(&user));
+        let form = remaining.remove(0);
+        let (account, domain) = crate::target::split_account(&form);
         connector.config.credentials = Credentials::UsernamePassword {
             username: account.clone(),
-            password: secret.to_string(),
+            password: password.to_string(),
         };
         connector.config.domain = domain;
 
@@ -452,15 +471,20 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
                 return Ok(Connected {
                     framed,
                     result,
-                    user,
-                    password: secret,
+                    // The form that signed in, so a reconnection uses it.
+                    user: form,
+                    password,
                     remember,
                 });
             }
             Err(error) if is_logon_failure(&error) => {
-                log::info!("{endpoint} refused the password for {account}");
-                retry = true;
-                continue;
+                log::info!("{endpoint} refused the password for {form}");
+                if forms.as_ref().is_some_and(|f| f.is_empty()) {
+                    // Every form refused it: the password is wrong.
+                    refused = true;
+                    secret = None;
+                    forms = None;
+                }
             }
             Err(error) => bail!(
                 "signing in to {endpoint} failed: {}",
@@ -468,7 +492,6 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
             ),
         }
     }
-    bail!("{endpoint} refused the password three times")
 }
 
 // `enable_audio_playback` must still be given; `audio_playback_mode`
@@ -630,6 +653,12 @@ struct Session {
     notes: Arc<Mutex<Vec<Note>>>,
     clipboard: bool,
     local_text: Option<String>,
+    /// The latest size asked for, held until Display Control is up: Windows
+    /// opens that channel a moment after sign-in, and a window or screen
+    /// asks for its size at once.
+    pending_resize: Option<(u32, u32, u32)>,
+    /// The scale the desktop was last asked for at.
+    scale: u32,
     shared: Arc<Shared>,
     reports: Sender<Report>,
 }
@@ -640,6 +669,7 @@ impl Session {
         shared: Arc<Shared>,
         reports: Sender<Report>,
         clipboard: bool,
+        scale: u32,
     ) -> Self {
         let Connected { framed, result, .. } = connected;
         let size = result.desktop_size;
@@ -682,6 +712,8 @@ impl Session {
             notes,
             clipboard,
             local_text: None,
+            pending_resize: None,
+            scale,
             shared,
             reports,
         };
@@ -716,6 +748,7 @@ impl Session {
                         return Ok(reason);
                     }
                     self.clipboard_notes().await?;
+                    self.resize_if_ready().await?;
                 }
                 command = commands.recv() => match command {
                     None | Some(Command::Disconnect) => {
@@ -734,10 +767,8 @@ impl Session {
                         }
                     }
                     Some(Command::Resize { width, height, scale }) => {
-                        let (width, height) = desktop_size(width, height);
-                        if let Some(frame) = self.stage.encode_resize(width, height, Some(scale), None) {
-                            self.framed.write_all(&frame?).await?;
-                        }
+                        self.pending_resize = Some((width, height, scale));
+                        self.resize_if_ready().await?;
                     }
                     Some(Command::Clipboard(text)) => {
                         if self.clipboard {
@@ -750,6 +781,40 @@ impl Session {
                 },
             }
         }
+    }
+
+    /// Ask Windows for the size wanted, once Display Control is up. A size
+    /// the desktop already has is not asked for; a server with no Display
+    /// Control keeps its size.
+    async fn resize_if_ready(&mut self) -> Result<()> {
+        let Some((width, height, scale)) = self.pending_resize else {
+            return Ok(());
+        };
+        match self.stage.display_control_ready() {
+            Some(true) => {}
+            Some(false) => return Ok(()),
+            None => {
+                self.pending_resize = None;
+                return Ok(());
+            }
+        }
+        self.pending_resize = None;
+        let (width, height) = desktop_size(width, height);
+        let scale = scale.clamp(100, 500);
+        if (width, height)
+            == (
+                u32::from(self.image.width()),
+                u32::from(self.image.height()),
+            )
+            && self.scale == scale
+        {
+            return Ok(());
+        }
+        if let Some(frame) = self.stage.encode_resize(width, height, Some(scale), None) {
+            self.framed.write_all(&frame?).await?;
+            self.scale = scale;
+        }
+        Ok(())
     }
 
     /// Act on what processing produced. Returns the reason, when it ends

@@ -90,3 +90,65 @@ enum Keychain {
         ]
     }
 }
+
+/// Windows passwords the user chose to remember, one per saved connection,
+/// keyed by the connection's id: the one stored secret LynxRDP has, and
+/// never in a file.
+///
+/// Like the private keys, readable only on this device while it is unlocked,
+/// never synced; and where the device has Touch ID or Face ID, behind it,
+/// locked to the current enrolment -- a finger added later cannot read it,
+/// and then the password is simply asked for again.
+enum PasswordKeychain {
+    private static let service = "io.github.guitar24t.lynxrdp.passwords"
+
+    static func store(_ password: String, for connection: UUID) {
+        var query = base(connection)
+        SecItemDelete(query as CFDictionary)
+        query[kSecValueData as String] = Data(password.utf8)
+        query[kSecAttrSynchronizable as String] = false
+        if BiometryKind.current != nil,
+           let access = SecAccessControlCreateWithFlags(
+               nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .biometryCurrentSet, nil) {
+            query[kSecAttrAccessControl as String] = access
+        } else {
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        }
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    /// The password, asking for Touch ID or Face ID first where it needs it.
+    /// Blocks while the system asks; call it off the main thread. `nil`
+    /// when there is none, or the user cancelled.
+    static func load(for connection: UUID, reason: String) -> String? {
+        var query = base(connection)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let context = LAContext()
+        context.localizedReason = reason
+        query[kSecUseAuthenticationContext as String] = context
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete(for connection: UUID) {
+        SecItemDelete(base(connection) as CFDictionary)
+    }
+
+    static func deleteAll() {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+        ] as CFDictionary)
+    }
+
+    private static func base(_ id: UUID) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: id.uuidString,
+        ]
+    }
+}

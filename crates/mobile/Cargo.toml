@@ -26,6 +26,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 [dependencies]
 lynxrdp-core = { path = "../core" }
 lynxrdp-ssh = { path = "../ssh" }
+lynxrdp-rdp = { path = "../rdp" }
 lynxrdp-proto = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
@@ -33,3 +34,7 @@ env_logger = { workspace = true }
 crossbeam-channel = { workspace = true }
 thiserror = "2"
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+lynxrdp-rdp-testserver = { path = "../rdp-testserver" }
+tempfile = "3"

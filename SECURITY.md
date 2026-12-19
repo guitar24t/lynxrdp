@@ -151,7 +151,11 @@ is not supported.
 
 * **TLS, then NLA.** The connection is upgraded to TLS (rustls, ring), and
   the user signs in with Network Level Authentication: CredSSP with NTLM,
-  which covers local and Microsoft accounts. Kerberos and smart cards are
+  which covers local and Microsoft accounts. A Microsoft account is given
+  by its e-mail address; refused as typed (as a company login would be
+  taken), the same password is tried once more as
+  `MicrosoftAccount\address`, the form Windows knows it by, before the
+  password is asked for again. Kerberos and smart cards are
   not supported. A server that offers TLS without NLA is accepted too, as
   `mstsc` accepts it. The client never writes TLS secrets to a key log, even
   with `SSLKEYLOGFILE` set.

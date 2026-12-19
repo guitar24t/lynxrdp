@@ -317,9 +317,13 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
     fileprivate func handle(_ presses: Set<UIPress>, down: Bool) -> Bool {
         var any = false
         for press in presses {
-            guard let key = press.key, let keysym = KeyMapping.keysym(for: key) else { continue }
+            guard let key = press.key, let desktop = desktop() else { continue }
+            // The physical key goes too: Remote Desktop sends it, so Windows
+            // applies its own layout, and a key with no keysym still counts.
+            let keysym = KeyMapping.keysym(for: key)
+            if keysym == nil && !desktop.isWindows() { continue }
             any = true
-            desktop()?.key(keysym: keysym, down: down)
+            desktop.keyUsage(usage: UInt32(key.keyCode.rawValue), keysym: keysym ?? 0, down: down)
         }
         return any
     }

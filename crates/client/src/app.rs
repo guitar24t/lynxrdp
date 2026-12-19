@@ -681,12 +681,19 @@ impl App {
         }
         // A desktop left at a larger monitor's resolution must not create a
         // window extending beyond this display before resize events arrive.
-        let initial = resize::initial_window_size(
-            (w, h),
-            self.scale,
-            monitor.as_ref().map(|m| m.size()),
-            self.automatic_resize(),
-        );
+        let initial = if self.client.is_rdp() && self.automatic_resize() {
+            // Windows is asked for whatever size the window turns out to be,
+            // at the display's own resolution, so the window is sized for the
+            // monitor rather than for the size the session started at.
+            resize::rdp_window_size(monitor.as_ref().map(|m| m.size()))
+        } else {
+            resize::initial_window_size(
+                (w, h),
+                self.scale,
+                monitor.as_ref().map(|m| m.size()),
+                self.automatic_resize(),
+            )
+        };
         let mut attrs = Window::default_attributes()
             .with_title(self.title())
             .with_inner_size(initial)

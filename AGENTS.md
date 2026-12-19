@@ -300,6 +300,17 @@ What has already cost time there:
   pipeline then offers no H.264, and the tests check that against
   `lynxrdp_rdp::h264_available()` rather than assume either way.
 
+- The iOS app links the system zlib (`libz.tbd` in `project.yml`): IronRDP's
+  bulk compression needs it, and the link fails with undefined `_deflate`
+  without it. The Apple frameworks the core uses link themselves.
+- iOS has no certificate store rustls-native-certs can read, so IronRDP's
+  strict TLS configuration fails there; `tls.rs` then completes the
+  handshake unverified and checks the certificate against the pins (or asks)
+  before anything is sent. `ConnectToWindowsTests` is what found this.
+- Windows opens Display Control a moment after sign-in, and a window asks
+  for its size at once: `session.rs` holds the latest resize until the
+  channel is ready, or it would go nowhere.
+
 **The mobile apps share a Rust core.** `crates/mobile` wraps `lynxrdp_core`
 and `lynxrdp_ssh` for Swift with UniFFI. So nothing in `crates/core` or
 `crates/ssh` may depend on a window system, a GUI toolkit or a desktop-only

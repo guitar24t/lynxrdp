@@ -253,6 +253,7 @@ fn run_rdp(args: &Args) -> Result<()> {
     let mut target = lynxrdp_rdp::RdpTarget::new(host, lynxrdp_client::connect::pins_path()?);
     target.port = port;
     target.user = args.user.clone().unwrap_or(user);
+    let account = target.user.clone();
     if let Some((w, h)) = args.size {
         (target.width, target.height) = (w, h);
     }
@@ -264,7 +265,7 @@ fn run_rdp(args: &Args) -> Result<()> {
     let remote = dialer
         .dial(Some(lynxrdp_client::app::shared_waker_for(&slot)))
         .context("connecting to Windows Remote Desktop")?;
-    lynxrdp_client::connect::remember_password(&remote, args.remember_password);
+    lynxrdp_client::connect::remember_password(&remote, args.remember_password, &account);
     log::info!(
         "connected to {}, screen {}x{}",
         remote.info().server_name,

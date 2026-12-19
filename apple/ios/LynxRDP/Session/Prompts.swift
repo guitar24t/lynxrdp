@@ -9,6 +9,11 @@ struct PromptRequest: Identifiable {
         case secret(prompt: String, echo: Bool)
         /// A host seen for the first time.
         case hostKey(HostKey)
+        /// A Windows computer's certificate, seen for the first time.
+        case certificate(Certificate)
+        /// The Windows password; with a place for the account when none was
+        /// given, and saying so when the last one was refused.
+        case windowsPassword(endpoint: String, user: String, retry: Bool)
     }
 
     let id = UUID()
@@ -20,6 +25,7 @@ struct PromptRequest: Identifiable {
 fileprivate final class PromptAnswer: @unchecked Sendable {
     let done = DispatchSemaphore(value: 0)
     var text: String?
+    var user: String?
     var trusted = false
 }
 
@@ -41,10 +47,11 @@ final class PromptCenter: @unchecked Sendable {
     /// Answer the question on screen. `nil` text cancels a secret; a host key
     /// is trusted only by `trusted: true`.
     @MainActor
-    func answer(text: String? = nil, trusted: Bool = false) {
+    func answer(text: String? = nil, user: String? = nil, trusted: Bool = false) {
         guard let request = current else { return }
         current = nil
         request.answer.text = text
+        request.answer.user = user
         request.answer.trusted = trusted
         request.answer.done.signal()
     }
@@ -91,5 +98,15 @@ final class AppQuestions: Questions, @unchecked Sendable {
 
     func show(text: String) {
         center.show(text)
+    }
+
+    func confirmCertificate(certificate: Certificate) -> Bool {
+        center.ask(.certificate(certificate)).trusted
+    }
+
+    func password(endpoint: String, user: String, retry: Bool) -> PasswordReply? {
+        let answer = center.ask(.windowsPassword(endpoint: endpoint, user: user, retry: retry))
+        guard let password = answer.text else { return nil }
+        return PasswordReply(user: answer.user, password: password)
     }
 }

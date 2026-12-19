@@ -122,6 +122,28 @@ pub fn split_account(account: &str) -> (String, Option<String>) {
     (account.to_string(), None)
 }
 
+/// The forms of an account to sign in with, in turn: as typed, and then,
+/// for an e-mail address with no domain in front of it, as a Microsoft
+/// account -- `MicrosoftAccount\\you@gmail.com`, which is how Windows knows
+/// a Microsoft account. An address can also be a company login (a UPN),
+/// which works as typed, so that is tried first; Windows refusing it is
+/// what says it is the other kind.
+pub fn account_forms(account: &str) -> Vec<String> {
+    let account = account.trim();
+    let mut forms = vec![account.to_string()];
+    if is_email(account) {
+        forms.push(format!("MicrosoftAccount\\{account}"));
+    }
+    forms
+}
+
+fn is_email(account: &str) -> bool {
+    !account.contains('\\')
+        && account.rsplit_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty() && domain.contains('.') && !domain.ends_with('.')
+        })
+}
+
 /// Read `[user@]host[:port]`, as the command line takes a computer.
 ///
 /// The user part takes everything before the *last* `@`, so a Microsoft
@@ -186,6 +208,34 @@ mod tests {
         );
         assert_eq!(split_account(" .\\rob "), ("rob".into(), Some(".".into())));
         assert_eq!(split_account("\\rob"), ("\\rob".into(), None));
+    }
+
+    #[test]
+    fn an_email_address_is_also_tried_as_a_microsoft_account() {
+        assert_eq!(
+            account_forms("robert.a.hilton.jr@gmail.com"),
+            [
+                "robert.a.hilton.jr@gmail.com",
+                "MicrosoftAccount\\robert.a.hilton.jr@gmail.com"
+            ]
+        );
+        assert_eq!(account_forms("rob"), ["rob"]);
+        assert_eq!(account_forms("CORP\\rob"), ["CORP\\rob"]);
+        assert_eq!(
+            account_forms("rob@CORP"),
+            ["rob@CORP"],
+            "a NetBIOS domain, not an address"
+        );
+        assert_eq!(
+            account_forms("MicrosoftAccount\\me@outlook.com"),
+            ["MicrosoftAccount\\me@outlook.com"],
+            "already qualified"
+        );
+        // And the qualified form splits as Windows reads it.
+        assert_eq!(
+            split_account("MicrosoftAccount\\me@outlook.com"),
+            ("me@outlook.com".into(), Some("MicrosoftAccount".into()))
+        );
     }
 
     #[test]

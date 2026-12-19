@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Receiver;
 use lynxrdp_core::connection::{Client, ClientEvent, ConnectOptions};
+use lynxrdp_core::remote::Remote;
 use lynxrdp_core::tunnel::{RemoteTarget, Tunnel};
 use lynxrdp_proto::message::{features, CursorImage};
 use lynxrdp_ssh::known_hosts::KnownHosts;
@@ -72,7 +73,7 @@ pub enum MobileError {
 
 impl From<anyhow::Error> for MobileError {
     fn from(e: anyhow::Error) -> Self {
-        if e.is::<lynxrdp_ssh::Cancelled>() {
+        if e.is::<lynxrdp_ssh::Cancelled>() || e.is::<lynxrdp_rdp::Cancelled>() {
             Self::Cancelled
         } else {
             Self::Failed {
@@ -98,6 +99,47 @@ pub trait Questions: Send + Sync {
     fn confirm_host_key(&self, question: HostKey) -> bool;
     /// Text the server wants shown; ignoring it is allowed.
     fn show(&self, text: String);
+    /// A Windows computer's Remote Desktop certificate, seen for the first
+    /// time; `true` trusts and pins it.
+    fn confirm_certificate(&self, certificate: Certificate) -> bool;
+    /// The Windows account's password; `retry` when the last was refused.
+    /// `user` is the account, or empty when none was given -- then the
+    /// reply names it. `None` cancels.
+    fn password(&self, endpoint: String, user: String, retry: bool) -> Option<PasswordReply>;
+}
+
+/// A Remote Desktop certificate the user is asked to trust.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Certificate {
+    /// `host:port`.
+    pub endpoint: String,
+    /// Who it says it is, and who issued it: the same for the certificate
+    /// Windows makes for itself.
+    pub subject: String,
+    pub issuer: String,
+    /// When it expires, in UTC.
+    pub not_after: String,
+    /// SHA-256, as `SHA256:` and base64: what is pinned.
+    pub fingerprint: String,
+    /// SHA-1 in hex: what Windows' certificate manager shows as the
+    /// certificate's thumbprint, for the user to compare on the computer.
+    pub thumbprint: String,
+}
+
+/// The answer to [`Questions::password`].
+#[derive(Clone, uniffi::Record)]
+pub struct PasswordReply {
+    /// The account, when the question had none.
+    pub user: Option<String>,
+    pub password: String,
+}
+
+impl std::fmt::Debug for PasswordReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordReply")
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A host key the user is asked to trust.
@@ -155,10 +197,22 @@ impl From<&CursorImage> for Cursor {
     }
 }
 
+/// What a connection speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Protocol {
+    /// A LynxRDP session on a Linux server, over SSH.
+    Lynx,
+    /// A Windows computer's own Remote Desktop.
+    Rdp,
+}
+
 /// Where to connect.
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct ConnectionSettings {
+    pub protocol: Protocol,
     pub host: String,
+    /// The SSH user, or the Windows account (user, DOMAIN\user, an e-mail
+    /// address).
     pub user: String,
     pub ssh_port: Option<u16>,
     /// The LynxRDP port on the server's loopback interface.
@@ -170,6 +224,28 @@ pub struct ConnectionSettings {
     pub height: Option<u16>,
     /// The app's own known_hosts file, in its container.
     pub known_hosts_path: String,
+    /// Remote Desktop's port; `None` is 3389.
+    pub rdp_port: Option<u16>,
+    /// A remembered Windows password, from the app's Keychain; `None` asks.
+    pub password: Option<String>,
+    /// Windows' display scaling, in percent.
+    pub scale: u32,
+    /// Play the Windows computer's sound here.
+    pub sound: bool,
+    /// Where Remote Desktop certificates trusted on first use are pinned, in
+    /// the app's container.
+    pub pins_path: String,
+}
+
+impl std::fmt::Debug for ConnectionSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionSettings")
+            .field("protocol", &self.protocol)
+            .field("host", &self.host)
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "(set)"))
+            .finish_non_exhaustive()
+    }
 }
 
 /// A private key the app holds, in OpenSSH format.
@@ -216,12 +292,49 @@ impl Prompter for AppQuestions {
     }
 }
 
+/// Remote Desktop's questions, put to the user by the app.
+struct AppRdpQuestions(Arc<dyn Questions>);
+
+impl lynxrdp_rdp::Questions for AppRdpQuestions {
+    fn password(
+        &self,
+        endpoint: &str,
+        user: &str,
+        retry: bool,
+    ) -> Option<lynxrdp_rdp::PasswordQuestionAnswer> {
+        let reply = self
+            .0
+            .password(endpoint.to_string(), user.to_string(), retry)?;
+        Some(lynxrdp_rdp::PasswordQuestionAnswer {
+            user: reply.user,
+            answer: lynxrdp_rdp::PasswordAnswer {
+                password: Zeroizing::new(reply.password),
+                // Remembering is the app's: it keeps the password in its
+                // Keychain once [`RemoteDesktop::signed_in_password`] says
+                // what signed in.
+                remember: false,
+            },
+        })
+    }
+
+    fn confirm_certificate(&self, d: &lynxrdp_rdp::CertificateDetails) -> bool {
+        self.0.confirm_certificate(Certificate {
+            endpoint: d.endpoint.clone(),
+            subject: d.subject.clone(),
+            issuer: d.issuer.clone(),
+            not_after: d.not_after.clone(),
+            fingerprint: d.fingerprint.clone(),
+            thumbprint: d.thumbprint.clone(),
+        })
+    }
+}
+
 // ---- the session -------------------------------------------------------
 
 /// A connected remote desktop.
 #[derive(uniffi::Object)]
 pub struct RemoteDesktop {
-    client: Arc<Mutex<Client>>,
+    client: Arc<Mutex<Remote>>,
     /// Held so `disconnect` can end the SSH connection, not just the channel.
     session: Arc<Mutex<Option<Tunnel>>>,
     stop: Arc<AtomicBool>,
@@ -263,44 +376,53 @@ fn target(settings: &ConnectionSettings, identity: Option<&Identity>) -> anyhow:
     Ok(target)
 }
 
-#[uniffi::export]
 impl RemoteDesktop {
-    /// Connect, authenticate and attach to the user's desktop. Blocks,
-    /// asking `questions` whatever SSH needs to; call it off the main thread.
-    #[uniffi::constructor]
-    pub fn connect(
+    /// Connect to a Windows computer's own Remote Desktop: TLS with its
+    /// certificate checked, then NLA with the password -- the remembered one
+    /// in `settings`, or asked for.
+    fn connect_rdp(
         settings: ConnectionSettings,
-        identity: Option<Identity>,
         questions: Arc<dyn Questions>,
         events: Arc<dyn SessionEvents>,
     ) -> Result<Arc<Self>> {
-        init_logging();
-        let target = target(&settings, identity.as_ref())?;
-        let prompter: Arc<dyn Prompter> = Arc::new(AppQuestions(questions));
-        let session = Session::connect(&target, prompter, &Cancel::new(), CONNECT_TIMEOUT)?;
-        let port = settings.remote_port.unwrap_or(lynxrdp_proto::DEFAULT_PORT);
-        let tunnel = Tunnel::from_session(session, RemoteTarget::Port(port));
-        let stream = tunnel.connect()?;
-        let size = match (settings.width, settings.height) {
-            (Some(w), Some(h)) => Some((w, h)),
-            _ => None,
-        };
-        let opts = ConnectOptions {
-            size,
-            features: FEATURES,
-            client_name: format!("LynxRDP mobile/{}", env!("CARGO_PKG_VERSION")),
-            ..Default::default()
-        };
+        let mut target =
+            lynxrdp_rdp::RdpTarget::new(settings.host.trim(), settings.pins_path.clone().into());
+        target.port = settings.rdp_port.unwrap_or(lynxrdp_rdp::DEFAULT_PORT);
+        target.user = settings.user.trim().to_string();
+        target.password = settings.password.clone().map(Zeroizing::new);
+        if let (Some(w), Some(h)) = (settings.width, settings.height) {
+            (target.width, target.height) = (w, h);
+        }
+        target.scale = settings.scale.clamp(100, 500);
+        target.sound = settings.sound;
+        target.timeout = CONNECT_TIMEOUT;
+        target.client_name = format!("LynxRDP mobile/{}", env!("CARGO_PKG_VERSION"));
         let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
-        let wake = Box::new(move || {
+        let wake: lynxrdp_rdp::Waker = Arc::new(move || {
             let _ = wake_tx.try_send(());
         });
-        let client = Client::from_stream(stream, &opts, Some(wake)).map_err(MobileError::from)?;
-        let (w, h) = client.size();
-        let cursor = client.cursor().map(Cursor::from);
+        let questions: Arc<dyn lynxrdp_rdp::Questions> = Arc::new(AppRdpQuestions(questions));
+        let client = lynxrdp_rdp::RdpClient::connect(target, questions, Some(wake))?;
+        Self::start(
+            Remote::rdp(client, settings.scale.clamp(100, 500)),
+            None,
+            wake_rx,
+            events,
+        )
+    }
+
+    /// Deliver events for a connected remote desktop, on a thread of its own.
+    fn start(
+        remote: Remote,
+        tunnel: Option<Tunnel>,
+        wake_rx: Receiver<()>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Self>> {
+        let (w, h) = remote.size();
+        let cursor = remote.cursor().map(Cursor::from);
         let desktop = Arc::new(Self {
-            client: Arc::new(Mutex::new(client)),
-            session: Arc::new(Mutex::new(Some(tunnel))),
+            client: Arc::new(Mutex::new(remote)),
+            session: Arc::new(Mutex::new(tunnel)),
             stop: Arc::new(AtomicBool::new(false)),
             pump: Mutex::new(None),
         });
@@ -324,6 +446,46 @@ impl RemoteDesktop {
         };
         *lock(&desktop.pump) = Some(pump);
         Ok(desktop)
+    }
+}
+
+#[uniffi::export]
+impl RemoteDesktop {
+    /// Connect, authenticate and attach to the user's desktop. Blocks,
+    /// asking `questions` whatever SSH needs to; call it off the main thread.
+    #[uniffi::constructor]
+    pub fn connect(
+        settings: ConnectionSettings,
+        identity: Option<Identity>,
+        questions: Arc<dyn Questions>,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<Arc<Self>> {
+        init_logging();
+        if settings.protocol == Protocol::Rdp {
+            return Self::connect_rdp(settings, questions, events);
+        }
+        let target = target(&settings, identity.as_ref())?;
+        let prompter: Arc<dyn Prompter> = Arc::new(AppQuestions(questions));
+        let session = Session::connect(&target, prompter, &Cancel::new(), CONNECT_TIMEOUT)?;
+        let port = settings.remote_port.unwrap_or(lynxrdp_proto::DEFAULT_PORT);
+        let tunnel = Tunnel::from_session(session, RemoteTarget::Port(port));
+        let stream = tunnel.connect()?;
+        let size = match (settings.width, settings.height) {
+            (Some(w), Some(h)) => Some((w, h)),
+            _ => None,
+        };
+        let opts = ConnectOptions {
+            size,
+            features: FEATURES,
+            client_name: format!("LynxRDP mobile/{}", env!("CARGO_PKG_VERSION")),
+            ..Default::default()
+        };
+        let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+        let wake = Box::new(move || {
+            let _ = wake_tx.try_send(());
+        });
+        let client = Client::from_stream(stream, &opts, Some(wake)).map_err(MobileError::from)?;
+        Self::start(Remote::Lynx(client), Some(tunnel), wake_rx, events)
     }
 
     /// The remote screen's size now.
@@ -355,12 +517,12 @@ impl RemoteDesktop {
 
     /// Move the pointer to a screen position.
     pub fn pointer_move(&self, x: u16, y: u16) {
-        let _ = lock(&self.client).pointer_move(x, y);
+        let _ = lock(&self.client).send(&lynxrdp_proto::Message::PointerMotion { x, y });
     }
 
     /// Press or release an X button: 1 left, 2 middle, 3 right.
     pub fn pointer_button(&self, button: u8, down: bool) {
-        let _ = lock(&self.client).pointer_button(button, down);
+        let _ = lock(&self.client).send(&lynxrdp_proto::Message::PointerButton { button, down });
     }
 
     /// Scroll by whole wheel detents; positive `dy` is down.
@@ -370,7 +532,17 @@ impl RemoteDesktop {
 
     /// Press or release the key with X keysym `keysym`.
     pub fn key(&self, keysym: u32, down: bool) {
-        let _ = lock(&self.client).key(keysym, down);
+        let _ = lock(&self.client).key(None, keysym, down);
+    }
+
+    /// Press or release a hardware keyboard's key, by its USB HID usage, and
+    /// the keysym it typed. A LynxRDP session takes the keysym; Remote
+    /// Desktop takes the physical key, so Windows applies its own layout.
+    pub fn key_usage(&self, usage: u32, keysym: u32, down: bool) {
+        let code = u16::try_from(usage)
+            .ok()
+            .and_then(lynxrdp_rdp::code_for_hid_usage);
+        let _ = lock(&self.client).key(code, keysym, down);
     }
 
     /// Type text, as from the software keyboard.
@@ -380,12 +552,35 @@ impl RemoteDesktop {
 
     /// Ask the server for a different desktop size.
     pub fn request_resize(&self, width: u16, height: u16) {
-        let _ = lock(&self.client).request_resize(width, height);
+        let _ = lock(&self.client).send(&lynxrdp_proto::Message::ResizeRequest { width, height });
     }
 
     /// Put text on the session's clipboard.
     pub fn set_clipboard(&self, text: String) {
-        let _ = lock(&self.client).set_clipboard(&text);
+        let _ = lock(&self.client).send(&lynxrdp_proto::Message::ClipboardText { text });
+    }
+
+    /// Ctrl+Alt+Del, for a Windows computer.
+    pub fn ctrl_alt_del(&self) {
+        let _ = lock(&self.client).ctrl_alt_del();
+    }
+
+    /// Whether this is a Windows computer's Remote Desktop.
+    pub fn is_windows(&self) -> bool {
+        lock(&self.client).is_rdp()
+    }
+
+    /// The Windows account and password that signed in, for the app to keep
+    /// in its Keychain when the user chose to remember it. `None` for a
+    /// LynxRDP session, which never has a password to keep.
+    pub fn signed_in(&self) -> Option<PasswordReply> {
+        let remote = lock(&self.client);
+        let client = remote.rdp_client()?;
+        let (user, password) = client.credentials();
+        Some(PasswordReply {
+            user: Some(user.to_string()),
+            password: password.to_string(),
+        })
     }
 
     /// Ask for the whole screen again, as after the app was in the background.
@@ -420,7 +615,7 @@ impl Drop for RemoteDesktop {
 
 /// Deliver events until the session ends or is stopped.
 fn pump(
-    client: Arc<Mutex<Client>>,
+    client: Arc<Mutex<Remote>>,
     session: Arc<Mutex<Option<Tunnel>>>,
     stop: Arc<AtomicBool>,
     wake: Receiver<()>,
@@ -533,6 +728,18 @@ fn init_logging() {
 
 /// The keysym for a hardware key with no character (arrows, function keys,
 /// modifiers), by its HID usage.
+/// Forget the certificate pinned for a Windows computer at `host:port`, so
+/// the next connection shows it and asks again. Returns whether one was.
+#[uniffi::export]
+pub fn forget_certificate(pins_path: String, host: String, port: Option<u16>) -> Result<bool> {
+    let endpoint = lynxrdp_rdp::endpoint(host.trim(), port.unwrap_or(lynxrdp_rdp::DEFAULT_PORT));
+    lynxrdp_rdp::CertificatePins::new(pins_path)
+        .forget(&endpoint)
+        .map_err(|e| MobileError::Failed {
+            message: format!("could not forget the certificate: {e}"),
+        })
+}
+
 #[uniffi::export]
 pub fn keysym_for_hid_usage(usage: u32) -> Option<u32> {
     keys::keysym_for_hid_usage(usage)
@@ -642,10 +849,129 @@ mod tests {
         assert_eq!(c.bgra, [0x33, 0x22, 0x11, 0x80]);
     }
 
+    /// The app's side of a session, recording what it was told.
+    #[derive(Default)]
+    struct Recorder {
+        frames: Mutex<u32>,
+        resized: Mutex<Option<(u32, u32)>>,
+        certificates: Mutex<Vec<Certificate>>,
+        ended: Mutex<Option<String>>,
+    }
+
+    impl Questions for Recorder {
+        fn secret(&self, _prompt: String, _echo: bool) -> Option<String> {
+            None
+        }
+        fn confirm_host_key(&self, _question: HostKey) -> bool {
+            false
+        }
+        fn show(&self, _text: String) {}
+        fn confirm_certificate(&self, certificate: Certificate) -> bool {
+            lock(&self.certificates).push(certificate);
+            true
+        }
+        fn password(&self, _endpoint: String, user: String, _retry: bool) -> Option<PasswordReply> {
+            assert_eq!(user, "user");
+            Some(PasswordReply {
+                user: None,
+                password: "pass".into(),
+            })
+        }
+    }
+
+    impl SessionEvents for Recorder {
+        fn frame(&self, _x: u32, _y: u32, _width: u32, _height: u32) {
+            *lock(&self.frames) += 1;
+        }
+        fn resized(&self, width: u32, height: u32) {
+            *lock(&self.resized) = Some((width, height));
+        }
+        fn cursor(&self, _cursor: Cursor) {}
+        fn clipboard(&self, _text: String) {}
+        fn round_trip(&self, _millis: u32) {}
+        fn stalled(&self, _seconds: u32) {}
+        fn notice(&self, _text: String) {}
+        fn ended(&self, reason: String) {
+            *lock(&self.ended) = Some(reason);
+        }
+    }
+
+    #[test]
+    fn a_windows_computer_connects_through_the_same_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cert, key) = lynxrdp_rdp_testserver::self_signed(dir.path(), "server").unwrap();
+        let server = lynxrdp_rdp_testserver::Server::start(
+            lynxrdp_rdp_testserver::Options {
+                sound: false,
+                ..Default::default()
+            },
+            &cert,
+            &key,
+        )
+        .unwrap();
+        let settings = ConnectionSettings {
+            protocol: Protocol::Rdp,
+            host: "127.0.0.1".into(),
+            user: "user".into(),
+            ssh_port: None,
+            remote_port: None,
+            ssh_options: Vec::new(),
+            width: Some(1024),
+            height: Some(768),
+            known_hosts_path: String::new(),
+            rdp_port: Some(server.addr().port()),
+            password: None,
+            scale: 200,
+            sound: false,
+            pins_path: dir.path().join("rdp_hosts").display().to_string(),
+        };
+        let app = Arc::new(Recorder::default());
+        let desktop = RemoteDesktop::connect(settings, None, app.clone(), app.clone()).unwrap();
+        assert!(desktop.is_windows());
+        assert_eq!(lock(&app.certificates).len(), 1);
+        assert_eq!(
+            desktop.size(),
+            ScreenSize {
+                width: 1024,
+                height: 768
+            }
+        );
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while *lock(&app.frames) < 5 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(*lock(&app.frames) >= 5, "frames arrive");
+        // BGRX, as Metal takes it: the pattern's left half is red.
+        let px = desktop.pixels(100, 400, 1, 1);
+        assert_eq!(px.len(), 4);
+        assert!(px[2] > 150 && px[0] < 80, "red: {px:?}");
+        let signed_in = desktop.signed_in().unwrap();
+        assert_eq!(
+            (signed_in.user.as_deref(), signed_in.password.as_str()),
+            (Some("user"), "pass")
+        );
+        // A hardware keyboard's Q, by HID usage, reaches Windows as its key.
+        desktop.key_usage(0x14, u32::from('q'), true);
+        assert!(server
+            .wait_for(Duration::from_secs(10), |o| *o
+                == lynxrdp_rdp_testserver::Observed::Key {
+                    scancode: 0x10,
+                    down: true
+                })
+            .is_some());
+        desktop.disconnect();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&app.ended).is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(lock(&app.ended).is_some(), "ended follows");
+    }
+
     #[test]
     fn a_mobile_target_reads_nothing_of_the_device_and_uses_the_apps_key() {
         let key = generate_key("phone".into()).unwrap();
         let settings = ConnectionSettings {
+            protocol: Protocol::Lynx,
             host: " desk.example.com ".into(),
             user: "alice".into(),
             ssh_port: Some(2222),
@@ -654,6 +980,11 @@ mod tests {
             width: None,
             height: None,
             known_hosts_path: "/app/known_hosts".into(),
+            rdp_port: None,
+            password: None,
+            scale: 100,
+            sound: true,
+            pins_path: "/app/rdp_hosts".into(),
         };
         let t = target(
             &settings,

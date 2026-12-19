@@ -72,9 +72,35 @@ pub(super) fn initial_window_size(
     requested
 }
 
+/// A Windows desktop's first window: four fifths of the monitor each way,
+/// in its pixels, since Windows is asked to be whatever size the window is.
+/// Without a monitor to go by, 1280x800.
+pub(super) fn rdp_window_size(monitor: Option<PhysicalSize<u32>>) -> PhysicalSize<u32> {
+    match monitor {
+        Some(m) if m.width >= 400 && m.height >= 400 => {
+            PhysicalSize::new((m.width * 4 / 5) & !1, (m.height * 4 / 5) & !1)
+        }
+        _ => PhysicalSize::new(1280, 800),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_windows_desktop_opens_most_of_the_monitor() {
+        assert_eq!(
+            rdp_window_size(Some(PhysicalSize::new(3024, 1964))),
+            PhysicalSize::new(2418, 1570),
+            "a 2x laptop: its pixels, which Windows draws at 200%"
+        );
+        assert_eq!(
+            rdp_window_size(Some(PhysicalSize::new(1921, 1081))),
+            PhysicalSize::new(1536, 864)
+        );
+        assert_eq!(rdp_window_size(None), PhysicalSize::new(1280, 800));
+    }
 
     #[test]
     fn a_late_desktop_resize_is_corrected_after_an_earlier_request_completed() {

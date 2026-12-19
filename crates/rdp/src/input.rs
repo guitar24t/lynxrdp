@@ -91,6 +91,11 @@ pub fn scancode_for_code(code: &str) -> Option<u16> {
 /// The scancode of a USB HID keyboard usage (page 7), as iOS reports keys
 /// from a hardware keyboard.
 pub fn scancode_for_hid_usage(usage: u16) -> Option<u16> {
+    scancode_for_code(code_for_hid_usage(usage)?)
+}
+
+/// The W3C `KeyboardEvent.code` name of a USB HID keyboard usage (page 7).
+pub fn code_for_hid_usage(usage: u16) -> Option<&'static str> {
     let code = match usage {
         0x04..=0x1d => {
             const LETTERS: [&str; 26] = [
@@ -191,7 +196,7 @@ pub fn scancode_for_hid_usage(usage: u16) -> Option<u16> {
         0xe7 => "MetaRight",
         _ => return None,
     };
-    scancode_for_code(code)
+    Some(code)
 }
 
 /// Ctrl+Alt+Del, which Windows answers with its security screen.

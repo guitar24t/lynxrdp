@@ -38,6 +38,7 @@ where
     let callback: CertificateValidationCallback = {
         let pins = pins.clone();
         let refusal = Arc::clone(&refusal);
+        let questions = Arc::clone(&questions);
         Arc::new(move |der: &[u8], endpoint: &str, problem: &str| {
             // The user may be asked, which takes as long as they take. The
             // session's thread is its own, so waiting here holds up nothing
@@ -52,9 +53,28 @@ where
             }
         })
     };
-    let mut config =
-        ironrdp_tls::rustls_client_config(CertificateValidation::Strict, endpoint, Some(callback))
+    // Where the platform has no certificate store to read -- iOS, where
+    // rustls-native-certs finds none -- no authority can vouch for anything.
+    // The handshake then completes unverified and the certificate is checked
+    // against the pins, or asked about, straight after it: before anything,
+    // credentials least of all, is sent.
+    let (mut config, check_after) = match ironrdp_tls::rustls_client_config(
+        CertificateValidation::Strict,
+        endpoint,
+        Some(callback),
+    ) {
+        Ok(config) => (config, false),
+        Err(error) => {
+            log::info!("no certificate authorities to consult ({error}); trusting on first use");
+            let config = ironrdp_tls::rustls_client_config(
+                CertificateValidation::DangerouslyAcceptInvalidCertificate,
+                endpoint,
+                None,
+            )
             .context("TLS configuration")?;
+            (config, true)
+        }
+    };
     // IronRDP's configuration writes the session's TLS secrets to the file
     // SSLKEYLOGFILE names, if it is set: never for us.
     config.key_log = Arc::new(rustls::NoKeyLog);
@@ -76,15 +96,24 @@ where
         }
     };
     tls.flush().await?;
+    let der = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|chain| chain.first())
+        .ok_or_else(|| anyhow!("the server sent no certificate"))?
+        .to_vec();
+    if check_after {
+        let problem = "nothing on this device can vouch for a certificate";
+        match decide(pins, endpoint, &der, problem, &*questions) {
+            Ok(()) => {}
+            Err(Refusal::Cancelled) => return Err(anyhow!(Cancelled)),
+            Err(Refusal::Reason(reason)) => return Err(anyhow!(reason)),
+        }
+    }
     let certificate = {
         use x509_cert::der::Decode as _;
-        let der = tls
-            .get_ref()
-            .1
-            .peer_certificates()
-            .and_then(|chain| chain.first())
-            .ok_or_else(|| anyhow!("the server sent no certificate"))?;
-        x509_cert::Certificate::from_der(der)
+        x509_cert::Certificate::from_der(&der)
             .map_err(|e| anyhow!("the server's certificate is unreadable: {e}"))?
     };
     Ok((tls, certificate))

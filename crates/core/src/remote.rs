@@ -183,7 +183,12 @@ impl Remote {
                 match physical
                     .and_then(lynxrdp_rdp::scancode_for_code)
                     .or_else(|| scancode_for_keysym(keysym))
-                {
+                    .or_else(|| {
+                        physical
+                            .is_none()
+                            .then(|| scancode_for_letter(keysym))
+                            .flatten()
+                    }) {
                     Some(scancode) => remote.client.input(vec![Input::Key { scancode, down }]),
                     // A character with no key to send it by: type it.
                     None if down => match keysym::char_from_keysym(keysym) {
@@ -193,6 +198,24 @@ impl Remote {
                     None => Ok(()),
                 }
             }
+        }
+    }
+
+    /// Text from a software keyboard or an input method: characters, not
+    /// keys.
+    pub fn type_text(&self, text: &str) -> Result<()> {
+        match self {
+            Self::Lynx(client) => client.type_text(text),
+            Self::Rdp(remote) => remote.client.input(vec![Input::Text(text.to_string())]),
+        }
+    }
+
+    /// Ask for the whole screen again. Remote Desktop repaints on its own
+    /// after a resize or reconnection, so there it asks nothing.
+    pub fn request_refresh(&self) -> Result<()> {
+        match self {
+            Self::Lynx(client) => client.request_refresh(),
+            Self::Rdp(_) => Ok(()),
         }
     }
 
@@ -457,6 +480,23 @@ fn scancode_for_keysym(ks: u32) -> Option<u16> {
     lynxrdp_rdp::scancode_for_code(code)
 }
 
+/// The key that types a letter, digit or space on a US keyboard, for a
+/// character sent with no physical key behind it -- an on-screen keyboard's
+/// character under a latched Ctrl, above all. Sent as text, Windows would
+/// type it and ignore the Ctrl; sent as its key, Ctrl then "c" copies.
+/// Letters sit on the same keys in most layouts, which is why only they,
+/// the digits and space are placed.
+fn scancode_for_letter(ks: u32) -> Option<u16> {
+    let c = char::from_u32(ks)?.to_ascii_lowercase();
+    let code = match c {
+        'a'..='z' => format!("Key{}", c.to_ascii_uppercase()),
+        '0'..='9' => format!("Digit{c}"),
+        ' ' => String::from("Space"),
+        _ => return None,
+    };
+    lynxrdp_rdp::scancode_for_code(&code)
+}
+
 /// How to reach a remote desktop again: for the first connection, and for
 /// each reconnection after the link fails.
 pub enum Dialer {
@@ -531,5 +571,11 @@ mod tests {
             None,
             "which key types 'a' is the layout's business"
         );
+        // ...except for a letter with no key behind it, which goes as its
+        // US key so a modifier latched on an on-screen keyboard applies.
+        assert_eq!(scancode_for_letter(u32::from('c')), Some(0x2e));
+        assert_eq!(scancode_for_letter(u32::from('C')), Some(0x2e));
+        assert_eq!(scancode_for_letter(u32::from('7')), Some(0x08));
+        assert_eq!(scancode_for_letter(u32::from('é')), None);
     }
 }

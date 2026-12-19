@@ -469,3 +469,114 @@ fn the_computers_sound_arrives_and_decodes() {
         "a second of stereo sound decoded"
     );
 }
+
+#[test]
+fn a_resize_asked_for_at_once_reaches_the_computer_when_it_can_take_it() {
+    // A window asks for its size the moment it opens, before Windows has
+    // opened Display Control: the request waits for it, rather than going
+    // nowhere.
+    let fixture = Fixture::start(Options::default());
+    let client =
+        RdpClient::connect(fixture.target(), Answers::new(true, &["pass"]), None).expect("connect");
+    client.resize(1281, 720, 200).unwrap();
+    assert_eq!(
+        fixture
+            .server
+            .wait_for(Duration::from_secs(10), |o| matches!(
+                o,
+                Observed::Layout { .. }
+            )),
+        Some(Observed::Layout {
+            width: 1280,
+            height: 720,
+            scale: 200
+        }),
+        "an even width, at the scale asked for"
+    );
+    // A rotation asks again, the other way round.
+    client.resize(720, 1280, 200).unwrap();
+    assert_eq!(
+        fixture
+            .server
+            .wait_for(Duration::from_secs(10), |o| matches!(
+                o,
+                Observed::Layout { .. }
+            )),
+        Some(Observed::Layout {
+            width: 720,
+            height: 1280,
+            scale: 200
+        })
+    );
+}
+
+#[test]
+fn a_microsoft_account_signs_in_by_its_e_mail_address() {
+    // Windows knows a Microsoft account as MicrosoftAccount\address; the
+    // user types the address. Refused as typed, it is tried in that form
+    // with the same password, without asking again.
+    let fixture = Fixture::start(Options {
+        user: "robert.a.hilton.jr@gmail.com".into(),
+        domain: Some("MicrosoftAccount".into()),
+        ..Options::default()
+    });
+    let answers = Answers::new(true, &["pass"]);
+    let mut target = fixture.target();
+    target.user = "robert.a.hilton.jr@gmail.com".into();
+    let mut client = RdpClient::connect(target, answers.clone(), None).expect("connect");
+    wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        answers.password_questions.load(Ordering::SeqCst),
+        1,
+        "asked once"
+    );
+    assert_eq!(
+        answers.retries.load(Ordering::SeqCst),
+        0,
+        "never told it was refused"
+    );
+    assert_eq!(
+        client.credentials().0,
+        "MicrosoftAccount\\robert.a.hilton.jr@gmail.com",
+        "the form that worked, for reconnecting"
+    );
+}
+
+#[test]
+fn a_company_address_that_works_as_typed_is_not_rewritten() {
+    let fixture = Fixture::start(Options {
+        user: "rob@corp.example.com".into(),
+        ..Options::default()
+    });
+    let answers = Answers::new(true, &["wrong", "pass"]);
+    let mut target = fixture.target();
+    target.user = "rob@corp.example.com".into();
+    let client = RdpClient::connect(target, answers.clone(), None).expect("connect");
+    assert_eq!(client.credentials().0, "rob@corp.example.com");
+    assert_eq!(answers.password_questions.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        answers.retries.load(Ordering::SeqCst),
+        1,
+        "the wrong one, refused in both forms, asked again"
+    );
+}
+
+#[test]
+fn the_computers_pointer_arrives_at_the_size_it_was_sent() {
+    // At 200% Windows sends 64-pixel pointers, which the client must keep
+    // as they are: how large to draw them is the screen's business.
+    let fixture = Fixture::start(Options::default());
+    let answers = Answers::new(true, &["pass"]);
+    let mut client = RdpClient::connect(fixture.target(), answers, None).expect("connect");
+    wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
+    let cursor = client.cursor().expect("a pointer");
+    let side = lynxrdp_rdp_testserver::POINTER_SIZE;
+    assert_eq!(
+        (cursor.width, cursor.height, cursor.hot_x, cursor.hot_y),
+        (side, side, 0, 0)
+    );
+    assert!(
+        cursor.argb.iter().all(|&p| p == 0xff00_ff00),
+        "solid green, opaque"
+    );
+}

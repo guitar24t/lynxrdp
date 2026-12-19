@@ -26,13 +26,18 @@ pub fn rdp_dialer(mut target: RdpTarget, remember: bool) -> Dialer {
 
 /// After signing in: keep the password in the keychain if the user asked --
 /// the one just typed, or a remembered one Windows still accepts, so a
-/// password changed on the computer is remembered anew once typed.
-pub fn remember_password(remote: &Remote, remember: bool) {
-    if !remember {
+/// password changed on the computer is remembered anew once typed. It is
+/// kept under the account as the connection names it (`user`), which is how
+/// [`rdp_dialer`] looks it up, whatever form of it signed in: an e-mail
+/// address can sign in as `MicrosoftAccount\...`. A connection that names
+/// no account has nothing to keep it under.
+pub fn remember_password(remote: &Remote, remember: bool, user: &str) {
+    let user = user.trim();
+    if !remember || user.is_empty() {
         return;
     }
     if let Some(client) = remote.rdp_client() {
-        let (user, password) = client.credentials();
+        let (_, password) = client.credentials();
         if let Err(e) = crate::credentials::save_password(user, client.endpoint(), password) {
             log::warn!("{e:#}");
         }
