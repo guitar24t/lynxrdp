@@ -28,9 +28,9 @@ targets:
       - path: LynxRDP
       - path: Generated/LynxRDPCore.swift
     dependencies:
-      # Built first, in a target of its own: see LynxRDPCore below.
-      - target: LynxRDPCore
-      - framework: Generated/LynxRDPCore.xcframework
+      # The Rust core, which the first build phase builds: a link to the
+      # library for this platform and configuration. See build-rust.sh.
+      - framework: Generated/liblynxrdp_mobile.a
         embed: false
       # The Rust core is a static library, which brings none of the system
       # libraries it uses with it: Remote Desktop's bulk compression uses
@@ -41,6 +41,10 @@ targets:
       - sdk: CoreMedia.framework
       - sdk: CoreVideo.framework
       - sdk: AudioToolbox.framework
+    preBuildScripts:
+      - name: Build the Rust core
+        script: '"${SRCROOT}/build-rust.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: LynxRDP/Info.plist
       properties:
@@ -66,6 +70,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.guitar24t.lynxrdp
+        # The Rust core's C module, which LynxRDPCore.swift imports, and its
+        # library.
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated/headers
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/Generated
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
@@ -94,16 +102,6 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: LynxRDP
-# The Rust core, built before the app. As a build phase of the app it ran
-# after Xcode had already copied the xcframework's library for linking, so
-# the app linked the previous build's Rust: a change to the Rust reached the
-# app only on the build after.
-aggregateTargets:
-  LynxRDPCore:
-    buildScripts:
-      - name: Build the Rust core
-        script: '"${SRCROOT}/build-rust.sh"'
-        basedOnDependencyAnalysis: false
 schemes:
   LynxRDP:
     build:
