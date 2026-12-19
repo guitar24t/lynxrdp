@@ -270,7 +270,11 @@ jobs:
           nc -z 127.0.0.1 5900
           echo "LYNXRDP_TEST_MAC_ACCOUNT=lynxvnc" >> "$GITHUB_ENV"
           echo "LYNXRDP_TEST_MAC_PASSWORD=$pw" >> "$GITHUB_ENV"
+      # The runner has no display, so its screen is blank: the sign-in and
+      # the screen's size are what this job can check.
       - name: Sign in to this Mac's Screen Sharing
+        env:
+          LYNXRDP_TEST_MAC_BLANK_SCREEN: "1"
         run: cargo test -p lynxrdp-vnc --test mac -- --ignored --nocapture
 
   ios:

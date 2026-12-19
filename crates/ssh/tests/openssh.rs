@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use lynxrdp_ssh::known_hosts::KnownHosts;
@@ -77,11 +77,19 @@ fn keygen(path: &Path, kind: &str, passphrase: &str) -> bool {
     cmd.status().map(|s| s.success()).unwrap_or(false)
 }
 
+/// One private sshd at a time. Each picks its port by binding port 0 and
+/// letting it go, and with several starting at once one can be handed
+/// another's, or refuse a connection while another is starting: a test then
+/// fails for nothing it tests.
+static TURN: Mutex<()> = Mutex::new(());
+
 /// A private sshd on loopback, allowing this user in with the generated keys.
 struct Sshd {
     child: Child,
     port: u16,
     dir: tempfile::TempDir,
+    /// Held until the sshd is gone: see [`TURN`].
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Drop for Sshd {
@@ -93,6 +101,7 @@ impl Drop for Sshd {
 
 impl Sshd {
     fn start(user_keys: &[(&str, &str)]) -> Result<Self, String> {
+        let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let sshd = find("sshd").ok_or("sshd is not installed")?;
         if find("ssh-keygen").is_none() {
             return Err("ssh-keygen is not installed".into());
@@ -147,7 +156,12 @@ impl Sshd {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("sshd would not start: {e}"))?;
-        let sshd = Self { child, port, dir };
+        let sshd = Self {
+            child,
+            port,
+            dir,
+            _turn: turn,
+        };
         let deadline = Instant::now() + Duration::from_secs(5);
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
             if Instant::now() > deadline {
