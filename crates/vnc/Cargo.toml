@@ -1,0 +1,28 @@
+[package]
+name = "lynxrdp-vnc"
+description = "LynxRDP's VNC client: a Mac's Screen Sharing or any VNC server, directly or through SSH"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+lynxrdp-proto = { workspace = true }
+lynxrdp-ssh = { path = "../ssh" }
+anyhow = { workspace = true }
+log = { workspace = true }
+crossbeam-channel = { workspace = true }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+zeroize = "1"
+# The RFB protocol (MIT or Apache-2.0): a Mac's account-and-password
+# sign-in and VNC passwords, the encodings, the cursor and resizing.
+vnc-rs = "0.6"
+# Tight's JPEG rectangles, which vnc-rs hands over undecoded.
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+lynxrdp-vnc-testserver = { path = "../vnc-testserver" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros", "io-util"] }
