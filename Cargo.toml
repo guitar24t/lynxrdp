@@ -9,6 +9,8 @@ members = [
     "crates/ssh",
     "crates/rdp",
     "crates/rdp-testserver",
+    "crates/vnc",
+    "crates/vnc-testserver",
     "crates/core",
     "crates/mobile",
     "crates/server",

@@ -91,6 +91,57 @@ impl Target {
     }
 }
 
+/// How much a [`ForwardedStream`] holds in each direction before the
+/// channel stops being read (or its writer waits).
+const FORWARD_BUFFER: usize = 256 * 1024;
+
+/// A forwarded channel as a tokio stream: see [`Session::forward_stream`].
+pub struct ForwardedStream {
+    stream: tokio::io::DuplexStream,
+    /// The SSH connection the channel belongs to.
+    _keep: Arc<Parts>,
+}
+
+impl std::fmt::Debug for ForwardedStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForwardedStream").finish_non_exhaustive()
+    }
+}
+
+impl tokio::io::AsyncRead for ForwardedStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for ForwardedStream {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 /// What a forward connects to on the far side.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Remote {
@@ -242,6 +293,49 @@ impl Session {
     /// minute of the network going away.
     pub fn is_alive(&self) -> bool {
         !self.parts.handle().is_closed()
+    }
+
+    /// Open a forwarded channel to `remote` on the server's side, as an
+    /// async stream, for a protocol client that is async itself (VNC's).
+    /// Awaitable from any runtime: this connection's own pumps the channel
+    /// into one end of an in-memory pipe and the caller is given the other,
+    /// so no local port is opened. Dropping the stream closes the channel;
+    /// the connection lives as long as the stream.
+    pub async fn forward_stream(&self, remote: &Remote) -> Result<ForwardedStream> {
+        let parts = Arc::clone(&self.parts);
+        let remote = remote.clone();
+        let rt = self.rt.clone();
+        self.rt
+            .spawn(async move {
+                let handle = parts.handle();
+                let channel = match &remote {
+                    Remote::Tcp { host, port } => {
+                        handle
+                            .channel_open_direct_tcpip(
+                                host.clone(),
+                                u32::from(*port),
+                                "127.0.0.1",
+                                0,
+                            )
+                            .await
+                    }
+                    Remote::Socket(path) => {
+                        handle.channel_open_direct_streamlocal(path.clone()).await
+                    }
+                }
+                .map_err(|e| forward_error(e, &remote))?;
+                let (near, mut far) = tokio::io::duplex(FORWARD_BUFFER);
+                let mut channel = channel.into_stream();
+                rt.spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut channel, &mut far).await;
+                });
+                Ok(ForwardedStream {
+                    stream: near,
+                    _keep: parts,
+                })
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("opening the forwarded channel: {e}"))?
     }
 
     /// Open a forwarded channel to `remote` on the server's side.

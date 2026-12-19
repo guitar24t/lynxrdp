@@ -42,7 +42,7 @@ jobs:
         # is the only test that exercises the transport the product ships over.
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb xterm xfonts-base xdotool xclip python3-gi gir1.2-gtk-3.0 xdg-user-dirs fuse3 x11-utils x11-xserver-utils libxkbcommon-x11-0 libxkbcommon0 openssh-server openssh-client libasound2-dev
+          sudo apt-get install -y -q xvfb xterm xfonts-base xdotool xclip python3-gi gir1.2-gtk-3.0 xdg-user-dirs fuse3 x11-utils x11-xserver-utils libxkbcommon-x11-0 libxkbcommon0 openssh-server openssh-client libasound2-dev tigervnc-standalone-server tigervnc-tools
       - name: Desktop session selection
         run: python3 tools/check-startwm.py
       - uses: dtolnay/rust-toolchain@stable
@@ -92,6 +92,13 @@ jobs:
       # input, clipboard and sound.
       - name: RDP client
         run: cargo test -p lynxrdp-rdp --test e2e -- --test-threads=4
+      # The VNC client against its own test server (a Mac's sign-in, VNC
+      # passwords, each encoding, input, clipboard, resizing), through the
+      # private sshd above, and against TigerVNC's Xvnc from the apt line.
+      - name: VNC client
+        env:
+          LYNXRDP_REQUIRE_E2E: "1"
+        run: cargo test -p lynxrdp-vnc --test e2e --test ssh --test xvnc -- --test-threads=4
       - name: Monitoring report fixture
         run: cargo test -p lynxrdp-server --test report_fixture
       - name: Doc tests
@@ -154,7 +161,7 @@ jobs:
       # tested on each platform's own: VideoToolbox on macOS, Media
       # Foundation on Windows, OpenH264 on Linux.
       - name: Test protocol and client crates
-        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-rdp -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
+        run: cargo test -p lynxrdp-proto -p lynxrdp-ssh -p lynxrdp-rdp -p lynxrdp-vnc -p lynxrdp-core -p lynxrdp-mobile -p lynxrdp-client -p lynxrdp-filecopy --target ${{ matrix.target }}
       - name: Build release client
         run: cargo build --release -p lynxrdp-client --target ${{ matrix.target }}
       # The Linux legs stop here. They exist to run the tests and a release
@@ -229,6 +236,38 @@ jobs:
           "LYNXRDP_TEST_RDP_PASSWORD=$pw" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Sign in to this computer's Remote Desktop
         run: cargo test -p lynxrdp-rdp --test windows -- --ignored --nocapture
+
+  # A Mac's own Screen Sharing, signed in to with an account (Apple's
+  # sign-in, which no open server has). Whether a runner lets Screen Sharing
+  # be turned on is not GitHub's promise: so this job may fail without
+  # failing the run, and the test server covers the sign-in either way.
+  mac-vnc:
+    name: VNC client (a real Mac's Screen Sharing)
+    needs: [lint]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the test
+        run: cargo test -p lynxrdp-vnc --test mac --no-run
+      - name: Give this account a password and turn Screen Sharing on for it
+        run: |
+          pw="Lx1-$(uuidgen | tr -d - | cut -c1-20)"
+          echo "::add-mask::$pw"
+          sudo dscl . -passwd "/Users/$USER" "$pw"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on -users "$USER" -privs -all -restart -agent -menu
+          sudo launchctl enable system/com.apple.screensharing || true
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
+          for i in $(seq 1 30); do nc -z 127.0.0.1 5900 && break; sleep 2; done
+          nc -z 127.0.0.1 5900
+          echo "LYNXRDP_TEST_MAC_ACCOUNT=$USER" >> "$GITHUB_ENV"
+          echo "LYNXRDP_TEST_MAC_PASSWORD=$pw" >> "$GITHUB_ENV"
+      - name: Sign in to this Mac's Screen Sharing
+        run: cargo test -p lynxrdp-vnc --test mac -- --ignored --nocapture
 
   ios:
     name: iOS app

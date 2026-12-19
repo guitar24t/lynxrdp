@@ -39,7 +39,7 @@ mod stream;
 
 pub use options::{Options, StrictHostKeyChecking};
 pub use prompt::{HostKeyQuestion, NoPrompts, Prompter};
-pub use session::{Cancel, ExecOutput, Remote, Session, Target};
+pub use session::{Cancel, ExecOutput, ForwardedStream, Remote, Session, Target};
 pub use stream::ChannelStream;
 
 /// Re-exported so a caller can hold keys in memory (the mobile app's) without

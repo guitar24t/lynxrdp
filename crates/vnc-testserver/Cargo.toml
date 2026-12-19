@@ -1,0 +1,25 @@
+[package]
+name = "lynxrdp-vnc-testserver"
+description = "A VNC server that serves a test pattern, as a Mac or any VNC server, for testing LynxRDP's VNC client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+crossbeam-channel = { workspace = true }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net", "io-util"] }
+rand = "0.9"
+flate2 = "1"
+jpeg-encoder = "0.7"
+# The two sign-ins' cryptography, the same crates vnc-rs uses on the
+# client's side: DES for a VNC password's challenge, and for a Mac's
+# account and password Diffie-Hellman, MD5 and AES-128.
+des = "0.8"
+aes = "0.8"
+md-5 = "0.10"
+num-bigint = "0.4"
