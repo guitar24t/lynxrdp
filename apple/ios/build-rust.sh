@@ -6,11 +6,11 @@
 # was built with, and packages the two libraries and the C header as
 # Generated/LynxRDPCore.xcframework beside Generated/LynxRDPCore.swift.
 #
-# Run it once before opening the project; the app target also runs it as a
-# build phase, where cargo finds nothing to do unless the Rust changed. The
-# Rust is built to match the Xcode configuration -- debug for Run, release
-# for Archive -- or as LYNXRDP_RUST_PROFILE says; run by hand it defaults to
-# release.
+# Run it once before opening the project; the LynxRDPCore target also runs
+# it, before the app is built, where cargo finds nothing to do unless the
+# Rust changed. The Rust is built to match the Xcode configuration -- debug
+# for Run, release for Archive -- or as LYNXRDP_RUST_PROFILE says; run by
+# hand it defaults to release.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"

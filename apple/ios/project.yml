@@ -28,16 +28,14 @@ targets:
       - path: LynxRDP
       - path: Generated/LynxRDPCore.swift
     dependencies:
+      # Built first, in a target of its own: see LynxRDPCore below.
+      - target: LynxRDPCore
       - framework: Generated/LynxRDPCore.xcframework
         embed: false
       # Remote Desktop's bulk compression uses the system's zlib. The Apple
       # frameworks the core uses (VideoToolbox, Core Media, Core Video,
       # Core Audio) are linked by the core itself.
       - sdk: libz.tbd
-    preBuildScripts:
-      - name: Build the Rust core
-        script: '"${SRCROOT}/build-rust.sh"'
-        basedOnDependencyAnalysis: false
     info:
       path: LynxRDP/Info.plist
       properties:
@@ -91,6 +89,16 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: LynxRDP
+# The Rust core, built before the app. As a build phase of the app it ran
+# after Xcode had already copied the xcframework's library for linking, so
+# the app linked the previous build's Rust: a change to the Rust reached the
+# app only on the build after.
+aggregateTargets:
+  LynxRDPCore:
+    buildScripts:
+      - name: Build the Rust core
+        script: '"${SRCROOT}/build-rust.sh"'
+        basedOnDependencyAnalysis: false
 schemes:
   LynxRDP:
     build:
