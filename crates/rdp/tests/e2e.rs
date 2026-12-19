@@ -509,3 +509,54 @@ fn a_resize_asked_for_at_once_reaches_the_computer_when_it_can_take_it() {
         })
     );
 }
+
+#[test]
+fn a_microsoft_account_signs_in_by_its_e_mail_address() {
+    // Windows knows a Microsoft account as MicrosoftAccount\address; the
+    // user types the address. Refused as typed, it is tried in that form
+    // with the same password, without asking again.
+    let fixture = Fixture::start(Options {
+        user: "robert.a.hilton.jr@gmail.com".into(),
+        domain: Some("MicrosoftAccount".into()),
+        ..Options::default()
+    });
+    let answers = Answers::new(true, &["pass"]);
+    let mut target = fixture.target();
+    target.user = "robert.a.hilton.jr@gmail.com".into();
+    let mut client = RdpClient::connect(target, answers.clone(), None).expect("connect");
+    wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
+    assert_eq!(
+        answers.password_questions.load(Ordering::SeqCst),
+        1,
+        "asked once"
+    );
+    assert_eq!(
+        answers.retries.load(Ordering::SeqCst),
+        0,
+        "never told it was refused"
+    );
+    assert_eq!(
+        client.credentials().0,
+        "MicrosoftAccount\\robert.a.hilton.jr@gmail.com",
+        "the form that worked, for reconnecting"
+    );
+}
+
+#[test]
+fn a_company_address_that_works_as_typed_is_not_rewritten() {
+    let fixture = Fixture::start(Options {
+        user: "rob@corp.example.com".into(),
+        ..Options::default()
+    });
+    let answers = Answers::new(true, &["wrong", "pass"]);
+    let mut target = fixture.target();
+    target.user = "rob@corp.example.com".into();
+    let client = RdpClient::connect(target, answers.clone(), None).expect("connect");
+    assert_eq!(client.credentials().0, "rob@corp.example.com");
+    assert_eq!(answers.password_questions.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        answers.retries.load(Ordering::SeqCst),
+        1,
+        "the wrong one, refused in both forms, asked again"
+    );
+}

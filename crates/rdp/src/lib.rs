@@ -29,7 +29,9 @@ pub use input::{
 };
 pub use prompt::{CertificateDetails, PasswordAnswer, PasswordQuestionAnswer, Questions};
 pub use session::{RdpClient, RdpEvent, Waker};
-pub use target::{endpoint, parse_destination, split_account, RdpTarget, DEFAULT_PORT};
+pub use target::{
+    account_forms, endpoint, parse_destination, split_account, RdpTarget, DEFAULT_PORT,
+};
 
 /// The user declined a question: a certificate, or the password prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

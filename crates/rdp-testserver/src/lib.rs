@@ -65,6 +65,9 @@ pub struct Options {
     pub nla: bool,
     pub user: String,
     pub password: String,
+    /// The account's domain, as Windows holds a Microsoft account:
+    /// `MicrosoftAccount`.
+    pub domain: Option<String>,
     /// A multiple of 16 wide, even high.
     pub width: u16,
     pub height: u16,
@@ -82,6 +85,7 @@ impl Default for Options {
             nla: true,
             user: String::from("user"),
             password: String::from("pass"),
+            domain: None,
             width: 1024,
             height: 768,
             fps: 30,
@@ -324,7 +328,7 @@ async fn serve(
     server.set_credentials(Some(Credentials {
         username: options.user,
         password: options.password,
-        domain: None,
+        domain: options.domain,
     }));
     let _ = ready.send(());
     tokio::select! {

@@ -402,7 +402,9 @@ lynxrdp --rdp my-pc --user 'CORP\rob' --remember-password
 
 Turn on Remote Desktop on the computer (Settings > System > Remote Desktop,
 on Windows Pro, Enterprise or Server) and reach it over your network, a VPN
-or similar. The session follows the window's size, at the display's own
+or similar. Sign in with the account as Windows has it: a local account's
+name, `DOMAIN\user`, or a Microsoft account's e-mail address and its
+password (not the PIN). The session follows the window's size, at the display's own
 resolution with Windows scaling it, so text is sharp on a high-density
 screen. Video plays over Windows' graphics pipeline as H.264, decoded by the
 platform (VideoToolbox, Media Foundation, or OpenH264 on Linux); the

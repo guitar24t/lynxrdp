@@ -41,7 +41,7 @@ struct ConnectionEditor: View {
                     .accessibilityIdentifier("kind")
                 } footer: {
                     Text(connection.isWindows
-                        ? "A Windows computer's own Remote Desktop, on your network or over a VPN. Turn it on in the computer's Settings > System > Remote Desktop."
+                        ? "A Windows computer's own Remote Desktop, on your network or over a VPN. Turn it on in the computer's Settings > System > Remote Desktop. Sign in as Windows knows you: an account name, DOMAIN\\user, or a Microsoft account's e-mail address, with its password rather than the PIN."
                         : "A desktop on a Linux server running LynxRDP, reached over SSH.")
                 }
                 Section {

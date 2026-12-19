@@ -361,10 +361,14 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
     let endpoint = target.endpoint();
     let pins = CertificatePins::new(&target.pins);
     let mut user = target.user.clone();
-    let mut password = target.password.clone();
+    let mut secret = target.password.clone();
+    // The forms of the account still to try with this password: as typed,
+    // then -- for an e-mail address -- as a Microsoft account.
+    let mut forms: Option<Vec<String>> = None;
     let mut remember = false;
-    let mut retry = false;
-    for _attempt in 0..3 {
+    let mut refused = false;
+    let mut asked = 0;
+    loop {
         let tcp = tokio::time::timeout(
             target.timeout,
             TcpStream::connect((target.host.as_str(), target.port)),
@@ -411,25 +415,35 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
         let stream: Box<dyn AsyncReadWrite> = Box::new(tls);
         let mut framed = TokioFramed::new_with_leftover(stream, leftover);
 
-        // Only now, with the computer's identity checked, the password.
-        let secret = match password.take() {
-            Some(secret) => secret,
+        // Only now, with the computer's identity checked, the password:
+        // asked for, or asked for again once every form of the account
+        // has been refused with the last one.
+        let password = match secret.clone() {
+            Some(password) => password,
             None => {
+                if asked == 3 {
+                    bail!("{endpoint} refused the password three times");
+                }
+                asked += 1;
                 let (account, _) = crate::target::split_account(&user);
                 let answer = questions
-                    .password(&endpoint, &account, retry)
+                    .password(&endpoint, &account, refused)
                     .ok_or(Cancelled)?;
                 if let Some(changed) = answer.user {
                     user = changed;
                 }
                 remember = answer.answer.remember;
+                forms = None;
+                secret = Some(answer.answer.password.clone());
                 answer.answer.password
             }
         };
-        let (account, domain) = crate::target::split_account(&user);
+        let remaining = forms.get_or_insert_with(|| crate::target::account_forms(&user));
+        let form = remaining.remove(0);
+        let (account, domain) = crate::target::split_account(&form);
         connector.config.credentials = Credentials::UsernamePassword {
             username: account.clone(),
-            password: secret.to_string(),
+            password: password.to_string(),
         };
         connector.config.domain = domain;
 
@@ -457,15 +471,20 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
                 return Ok(Connected {
                     framed,
                     result,
-                    user,
-                    password: secret,
+                    // The form that signed in, so a reconnection uses it.
+                    user: form,
+                    password,
                     remember,
                 });
             }
             Err(error) if is_logon_failure(&error) => {
-                log::info!("{endpoint} refused the password for {account}");
-                retry = true;
-                continue;
+                log::info!("{endpoint} refused the password for {form}");
+                if forms.as_ref().is_some_and(|f| f.is_empty()) {
+                    // Every form refused it: the password is wrong.
+                    refused = true;
+                    secret = None;
+                    forms = None;
+                }
             }
             Err(error) => bail!(
                 "signing in to {endpoint} failed: {}",
@@ -473,7 +492,6 @@ async fn connect(target: &RdpTarget, questions: Arc<dyn Questions>) -> Result<Co
             ),
         }
     }
-    bail!("{endpoint} refused the password three times")
 }
 
 // `enable_audio_playback` must still be given; `audio_playback_mode`

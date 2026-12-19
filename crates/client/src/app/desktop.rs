@@ -217,7 +217,7 @@ fn connect_profile(
     let (_waker, slot) = make_waker();
     *slot.lock().unwrap() = Some(proxy.clone());
     let remote = dialer.dial(Some(super::shared_waker_for(&slot)))?;
-    crate::connect::remember_password(&remote, profile.remember_password);
+    crate::connect::remember_password(&remote, profile.remember_password, &profile.user);
     Ok((
         remote,
         AppOptions {
