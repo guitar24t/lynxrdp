@@ -59,6 +59,10 @@ mod player {
 
     pub(crate) struct Player {
         inner: Box<dyn RdpsndClientHandler>,
+        /// AAC is decoded here rather than by `inner`: everywhere but
+        /// Windows, whose player has Media Foundation, and always when
+        /// probing, whose stand-in player takes only PCM.
+        aac_here: bool,
         /// The AAC stream being decoded here, with the format it arrives
         /// in and the PCM format it is played as.
         aac: Option<(AudioFormat, AacDecoder, AudioFormat)>,
@@ -74,6 +78,7 @@ mod player {
         pub(crate) fn new() -> Self {
             Self {
                 inner: Box::new(RdpsndBackend::new()),
+                aac_here: !cfg!(windows),
                 aac: None,
             }
         }
@@ -82,6 +87,7 @@ mod player {
         pub(crate) fn probe(samples: Arc<AtomicU64>) -> Self {
             Self {
                 inner: Box::new(Probe { samples }),
+                aac_here: true,
                 aac: None,
             }
         }
@@ -118,9 +124,10 @@ mod player {
         fn close(&mut self) {}
     }
 
-    /// AAC decoded here: everywhere but Windows, where the player does it.
-    fn decoded_here(format: &AudioFormat) -> bool {
-        !cfg!(windows) && format.format == WaveFormat::AAC_MS && AacDecoder::supports(format)
+    impl Player {
+        fn decoded_here(&self, format: &AudioFormat) -> bool {
+            self.aac_here && format.format == WaveFormat::AAC_MS && AacDecoder::supports(format)
+        }
     }
 
     impl RdpsndClientHandler for Player {
@@ -136,13 +143,13 @@ mod player {
             let playable = self.inner.choose_formats(server_formats);
             server_formats
                 .iter()
-                .filter(|format| decoded_here(format) || playable.contains(format))
+                .filter(|format| self.decoded_here(format) || playable.contains(format))
                 .cloned()
                 .collect()
         }
 
         fn wave(&mut self, format: &AudioFormat, ts: u32, data: Cow<'_, [u8]>) {
-            if !decoded_here(format) {
+            if !self.decoded_here(format) {
                 self.inner.wave(format, ts, data);
                 return;
             }

@@ -443,22 +443,16 @@ fn the_computers_sound_arrives_and_decodes() {
         RdpClient::connect(target, Answers::new(true, &["pass"]), None).expect("connect");
     wait_for_pattern(&mut client, Duration::from_secs(30)).unwrap();
     // Windows sends AAC when the client takes it, and this client takes it
-    // everywhere: decoded here, or by Media Foundation on Windows.
+    // everywhere: decoded here (always, under the probe), or by Media
+    // Foundation in Windows' own player.
     let started = fixture
         .server
         .wait_for(Duration::from_secs(10), |o| {
             matches!(o, Observed::Sound { .. })
         })
         .expect("sound started");
-    // AAC everywhere: decoded here, or on Windows by Media Foundation when
-    // it is there; ADPCM on a Windows without it.
-    let expected = if cfg!(windows) && !lynxrdp_rdp::h264_available() {
-        "adpcm"
-    } else {
-        "aac"
-    };
     assert!(
-        matches!(&started, Observed::Sound { format, rate: 44_100 } if format == expected),
+        matches!(&started, Observed::Sound { format, rate: 44_100 } if format == "aac"),
         "{started:?}"
     );
     let deadline = Instant::now() + Duration::from_secs(10);

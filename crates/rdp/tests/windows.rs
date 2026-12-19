@@ -97,15 +97,22 @@ fn signs_in_to_windows_draws_the_desktop_and_resizes() {
         details.subject, details.thumbprint, details.not_after
     );
 
-    // The first sign-in of a new account makes its profile, which takes a
-    // while on a CI machine.
+    // Pictures come at once -- Windows' sign-in screen, while it makes the
+    // new account's profile, which takes a minute or more on a CI machine --
+    // so what says the sign-in finished is Windows itself: an active Remote
+    // Desktop session for the account. Until then, keep the session running.
     let started = Instant::now();
     let mut frames = 0;
-    while colours(&client) <= 8 {
-        assert!(
-            started.elapsed() < Duration::from_secs(240),
-            "no desktop after 4 minutes ({frames} frames)"
-        );
+    let mut last_check = Instant::now() - Duration::from_secs(10);
+    let active = |listed: &str| {
+        listed.lines().any(|line| {
+            let line = line.to_lowercase();
+            line.contains(&user.to_lowercase())
+                && line.contains("rdp-tcp")
+                && line.contains("active")
+        })
+    };
+    loop {
         if let Some(event) = client.poll_event(Duration::from_millis(250)) {
             match event {
                 RdpEvent::Frame { .. } => frames += 1,
@@ -113,20 +120,29 @@ fn signs_in_to_windows_draws_the_desktop_and_resizes() {
                 _ => {}
             }
         }
+        if last_check.elapsed() >= Duration::from_secs(2) {
+            last_check = Instant::now();
+            if active(&sessions()) {
+                break;
+            }
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(240),
+            "no active session after 4 minutes ({frames} frames):\n{}",
+            sessions()
+        );
+    }
+    // And the desktop drawn: give it a moment past sign-in to paint.
+    let painted = Instant::now();
+    while colours(&client) <= 8 && painted.elapsed() < Duration::from_secs(60) {
+        let _ = client.poll_event(Duration::from_millis(250));
     }
     println!(
-        "desktop drawn after {:?}, {frames} frames, {} colours",
+        "signed in after {:?}, {frames} frames, {} colours",
         started.elapsed(),
         colours(&client)
     );
-    let listed = sessions();
-    let mine = listed
-        .lines()
-        .find(|line| line.to_lowercase().contains(&user.to_lowercase()));
-    assert!(
-        mine.is_some_and(|line| line.to_lowercase().contains("rdp-tcp") && line.contains("Active")),
-        "an active Remote Desktop session for {user}:\n{listed}"
-    );
+    assert!(colours(&client) > 8, "the desktop shows real content");
 
     // Resizing follows the window, through Display Control.
     client.resize(1024, 768, 100).unwrap();
