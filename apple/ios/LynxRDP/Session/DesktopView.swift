@@ -5,9 +5,10 @@ import UIKit
 ///
 /// Touch works like a laptop trackpad, because a finger on a phone hides
 /// exactly the pixel it means: a one-finger drag moves the pointer, a tap
-/// clicks where the pointer is, a two-finger tap right-clicks, a press and
-/// hold then drag holds the button down, a two-finger drag scrolls, and a
-/// pinch zooms, with the view following the pointer when zoomed in. An iPad
+/// clicks where the pointer is, a two-finger tap right-clicks, a tap and then
+/// a touch that moves drags with the button held -- or a press and hold then
+/// drag, as chosen in Settings (`DragGesture`) -- a two-finger drag scrolls,
+/// and a pinch zooms, with the view following the pointer when zoomed in. An iPad
 /// trackpad or mouse points directly instead. A hardware keyboard sends keys
 /// as they are pressed and released; the software keyboard sends what it
 /// types, with a bar above it for the keys it lacks.
@@ -27,6 +28,19 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
     private var displayLink: CADisplayLink?
     private var dragging = false
     private var lastLongPress: CGPoint = .zero
+    /// Press and hold, then drag.
+    private let hold = UILongPressGestureRecognizer()
+    /// Tap, then touch again and drag: whether a touch that lands starts a
+    /// drag. Timed here rather than by UIKit's multi-tap, whose window is
+    /// fixed.
+    private var tapDrag = TapDrag()
+    /// A tap-and-drag's touch is down, and with it the button.
+    private var tapDragging = false
+    /// When a tap-and-drag last lifted, in system uptime: the tap recogniser
+    /// sees the same touch, and must not click again for it.
+    private var tapDragEnded: TimeInterval = 0
+    private var dragGesture = DragGesture.doubleTap
+    private var settingsChanged: NSObjectProtocol?
     private var lastPinchCentre: CGPoint = .zero
     private let keyboard = KeyboardProxy()
 
@@ -57,9 +71,25 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
             link.add(to: .main, forMode: .common)
             displayLink = link
             becomeFirstResponder()
+            applyDragGesture()
+            settingsChanged = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.applyDragGesture() }
         } else {
             displayLink?.invalidate()
             displayLink = nil
+            settingsChanged.map(NotificationCenter.default.removeObserver)
+            settingsChanged = nil
+        }
+    }
+
+    /// The drag gesture chosen in Settings, and only that one.
+    private func applyDragGesture() {
+        dragGesture = DragGesture.current()
+        hold.isEnabled = dragGesture == .hold
+        if let window = ProcessInfo.processInfo.environment["LYNXRDP_DOUBLE_TAP_WINDOW"].flatMap(Double.init) {
+            // UI tests: XCTest touches again more slowly than a person does.
+            tapDrag.window = window
         }
     }
 
@@ -106,8 +136,17 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
         renderer?.invalidate()
     }
 
+    /// Tell the computer where the pointer is: before a button, because a
+    /// pointer placed by the app and not yet moved has not been sent, and
+    /// VNC clicks wherever it was last told the pointer is.
+    private func sendPointerPosition() {
+        let (x, y) = pointer.wire
+        desktop()?.pointerMove(x: x, y: y)
+    }
+
     private func click(_ button: UInt8) {
         guard let d = desktop() else { return }
+        sendPointerPosition()
         withLatched {
             d.pointerButton(button: button, down: true)
             d.pointerButton(button: button, down: false)
@@ -122,6 +161,9 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
         move.minimumNumberOfTouches = 1
         move.maximumNumberOfTouches = 1
         move.allowedTouchTypes = direct
+        // The view keeps hearing a moving finger, so a tap-and-drag ends
+        // when it lifts rather than when the pan takes it over.
+        move.cancelsTouchesInView = false
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(leftClick(_:)))
         tap.allowedTouchTypes = direct
@@ -130,7 +172,7 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
         twoTap.numberOfTouchesRequired = 2
         twoTap.allowedTouchTypes = direct
 
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdAndDrag(_:)))
+        hold.addTarget(self, action: #selector(holdAndDrag(_:)))
         hold.minimumPressDuration = 0.35
         hold.allowedTouchTypes = direct
 
@@ -180,7 +222,47 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func leftClick(_ g: UITapGestureRecognizer) {
-        if g.state == .ended { click(1) }
+        // A tap-and-drag's touch is its own click, the button down when it
+        // landed and up when it lifted -- a double-click, after the tap
+        // before it -- so whichever hears the lift first, it is not
+        // clicked twice.
+        let now = ProcessInfo.processInfo.systemUptime
+        guard g.state == .ended, !dragging, !tapDragging, now - tapDragEnded > 0.15 else { return }
+        click(1)
+        if dragGesture == .doubleTap {
+            tapDrag.tapped(at: g.location(in: self), time: now)
+        }
+    }
+
+    // A touch that lands just after a tap, near it, holds the button down
+    // until it lifts; moving meanwhile drags.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        guard dragGesture == .doubleTap, !tapDragging, touches.count == 1,
+              event?.allTouches?.count ?? 1 == 1,
+              let touch = touches.first, touch.type == .direct,
+              tapDrag.touchLanded(at: touch.location(in: self), time: touch.timestamp),
+              let d = desktop() else { return }
+        tapDragging = true
+        sendPointerPosition()
+        d.pointerButton(button: 1, down: true)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        endTapDrag()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        endTapDrag()
+    }
+
+    private func endTapDrag() {
+        guard tapDragging else { return }
+        tapDragging = false
+        tapDragEnded = ProcessInfo.processInfo.systemUptime
+        desktop()?.pointerButton(button: 1, down: false)
     }
 
     @objc private func rightClick(_ g: UITapGestureRecognizer) {
@@ -193,7 +275,9 @@ final class DesktopView: UIView, UIGestureRecognizerDelegate {
         case .began:
             dragging = true
             lastLongPress = p
+            // Held long enough to start a drag: say so.
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            sendPointerPosition()
             desktop()?.pointerButton(button: 1, down: true)
         case .changed:
             pointer.move(by: CGSize(width: p.x - lastLongPress.x, height: p.y - lastLongPress.y), in: viewport)

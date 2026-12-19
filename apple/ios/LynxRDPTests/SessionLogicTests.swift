@@ -170,6 +170,29 @@ final class ConnectionTests: XCTestCase {
     }
 }
 
+final class DragGestureTests: XCTestCase {
+    func testDoubleTapIsTheDragUntilAnotherIsChosen() {
+        let defaults = UserDefaults(suiteName: "drag-\(UUID().uuidString)")!
+        XCTAssertEqual(DragGesture.current(defaults), .doubleTap)
+        defaults.set(DragGesture.hold.rawValue, forKey: DragGesture.key)
+        XCTAssertEqual(DragGesture.current(defaults), .hold)
+        defaults.set("something else", forKey: DragGesture.key)
+        XCTAssertEqual(DragGesture.current(defaults), .doubleTap, "an unknown value is the default")
+    }
+
+    func testATouchSoonAfterATapAndNearItStartsADrag() {
+        var drag = TapDrag()
+        XCTAssertFalse(drag.touchLanded(at: .zero, time: 1), "no tap before it")
+        drag.tapped(at: CGPoint(x: 100, y: 100), time: 10)
+        XCTAssertTrue(drag.touchLanded(at: CGPoint(x: 120, y: 110), time: 10.2))
+        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 120, y: 110), time: 10.3), "the tap is used up")
+        drag.tapped(at: CGPoint(x: 100, y: 100), time: 20)
+        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 100, y: 100), time: 20.5), "too late")
+        drag.tapped(at: CGPoint(x: 100, y: 100), time: 30)
+        XCTAssertFalse(drag.touchLanded(at: CGPoint(x: 200, y: 100), time: 30.1), "too far")
+    }
+}
+
 final class PointerSizeTests: XCTestCase {
     func testALynxDesktopsPointerIsAPointAPixelUntilZoomedIn() {
         XCTAssertEqual(Renderer.pointerPointsPerPixel(zoom: 0.31, desktopScale: 100), 1)
