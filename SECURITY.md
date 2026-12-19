@@ -267,6 +267,14 @@ What it adds is what any terminal has to answer for:
 * rterm's file transfers (`rterm get`, `rterm put`) are not offered: the
   client opens no channel for them and runs nothing on the host to serve
   them.
+* **On iPhone and iPad** the terminal is SwiftTerm's, with the same SSH
+  connection as the app's desktops. A program's OSC 52 copy goes to the
+  pasteboard, which writing does not ask the user about; SwiftTerm refuses
+  the form that reads it. Paste is the app's own, bracketed as above. A link
+  in the output opens only if it is `http` or `https`, and only when tapped.
+* rterm itself is not checked by the client. A host's `rterm` is whatever
+  the account runs by that name -- on its PATH, or where cargo, Homebrew or
+  a user install puts it -- as it is when rterm-connect runs it.
 
 ## Local users on the client
 

@@ -21,6 +21,17 @@ const MSI_RTERM: [&str; 2] = [
     r"& (Join-Path $env:LOCALAPPDATA 'Programs\Rob Terminal\rterm.exe')",
     r#""%LOCALAPPDATA%\Programs\Rob Terminal\rterm.exe""#,
 ];
+/// rterm where `cargo install`, Homebrew and pip-style installs put it, for
+/// Unix hosts whose SSH commands do not get the user's own PATH: a Mac's
+/// runs commands with `/usr/bin:/bin:/usr/sbin:/sbin`, which has none of
+/// these, though an interactive login there finds rterm in any of them.
+/// Written for the host's shell, which expands `$HOME`.
+const UNIX_RTERM: [&str; 4] = [
+    r#""$HOME/.cargo/bin/rterm""#,
+    "/opt/homebrew/bin/rterm",
+    "/usr/local/bin/rterm",
+    r#""$HOME/.local/bin/rterm""#,
+];
 /// The name rterm attaches to by default.
 pub const DEFAULT_NAME: &str = "main";
 
@@ -148,7 +159,19 @@ impl Rterm {
                     break;
                 }
             }
-        } else if ![0, 127, 255].contains(&code) && !windows {
+        } else if self.command == "rterm" && (code == 127 || err.contains("command not found")) {
+            // Not on the PATH SSH gives commands; maybe where it is usually
+            // installed. The shell says 127 for a path that is not there.
+            for path in UNIX_RTERM {
+                let (c, o, e) = ls(path, true)?;
+                if c != 127 {
+                    (code, out, err) = (c, o, e);
+                    self.command = path.to_owned();
+                    break;
+                }
+            }
+        }
+        if ![0, 127, 255].contains(&code) && !windows {
             // rterm 0.1.0 does not know --json; read its table instead.
             (code, out, err) = ls(&self.command, false)?;
         }

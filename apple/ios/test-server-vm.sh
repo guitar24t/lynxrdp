@@ -8,9 +8,10 @@
 #
 # Lima runs Ubuntu 24.04 under macOS's own virtualization, with Xfce and the
 # LynxRDP server installed from the project's package repository by its own
-# installer -- the same thing a user installs. The VM's sshd is forwarded to
-# 127.0.0.1 on this Mac, which the iOS Simulator shares, and nothing of
-# this Mac is mounted into it.
+# installer -- the same thing a user installs -- and Rob Terminal (rterm),
+# from its release, for the terminal test's rterm sessions. The VM's sshd
+# is forwarded to 127.0.0.1 on this Mac, which the iOS Simulator shares, and
+# nothing of this Mac is mounted into it.
 #
 # The test logs in as `lynxtest`, an ordinary user with a password: the
 # daemon refuses accounts below uid 1000 by design, and Lima's own user has
@@ -20,6 +21,8 @@
 set -eu
 
 vm=lynxrdp-test
+# rterm's release to install, checked against the release's own SHA256SUMS.
+rterm_version=0.3.4
 here="$(cd "$(dirname "$0")" && pwd)"
 secret="$HOME/.lima/$vm/lynxtest-password"
 
@@ -47,7 +50,7 @@ up)
     if [ ! -s "$secret" ]; then
         (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "$secret")
     fi
-    limactl shell "$vm" -- sudo env PW="$(cat "$secret")" sh -euc '
+    limactl shell "$vm" -- sudo env PW="$(cat "$secret")" RV="$rterm_version" sh -euc '
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -q >/dev/null
         apt-get install -y -q --no-install-recommends \
@@ -59,6 +62,17 @@ up)
         printf "PasswordAuthentication yes\n" > /etc/ssh/sshd_config.d/10-lynxrdp-test.conf
         systemctl restart ssh
         systemctl is-active --quiet lynxrdpd
+        if [ "$(dpkg-query -W -f "\${Version}" rterm 2>/dev/null)" != "$RV-1" ]; then
+            d=$(mktemp -d)
+            deb="rterm_${RV}-1_$(dpkg --print-architecture).deb"
+            base="https://github.com/guitar24t/rterm/releases/download/v$RV"
+            curl -fsSL -o "$d/$deb" "$base/$deb"
+            curl -fsSL -o "$d/SHA256SUMS" "$base/SHA256SUMS"
+            (cd "$d" && sha256sum -c --ignore-missing SHA256SUMS)
+            apt-get install -y -q "$d/$deb" >/dev/null
+            rm -rf "$d"
+        fi
+        rterm --version
     '
     "$0" info
     ;;
@@ -86,10 +100,11 @@ sys.exit("no iPhone simulator")')}"
     TEST_RUNNER_LYNXRDP_TEST_PASSWORD="$(cat "$secret")" \
     TEST_RUNNER_LYNXRDP_TEST_FINGERPRINT="$(fingerprint)" \
     TEST_RUNNER_LYNXRDP_TEST_SCREENSHOTS="$shots" \
-        xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+        xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
             -destination "id=$device" -derivedDataPath build/dd \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
-            -only-testing:LynxRDPUITests/ConnectToServerTests
+            -only-testing:LynxRDPUITests/ConnectToServerTests \
+            -only-testing:LynxRDPUITests/ConnectToTerminalTests
     echo "screenshots: $shots"
     ;;
 info)

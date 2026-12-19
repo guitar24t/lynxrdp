@@ -478,8 +478,10 @@ pub fn font_px(points: f32, scale: u32) -> f32 {
 
 /// What a terminal's program is, for saying how it ended.
 #[derive(Clone, Debug)]
-enum Ending {
+pub enum Ending {
+    /// The account's shell.
     Shell,
+    /// `rterm attach name`, on `host`.
     Rterm { name: String, host: String },
 }
 
@@ -495,8 +497,9 @@ pub fn program_ended(reason: &str) -> bool {
 }
 
 impl Ending {
-    /// Why the terminal closed, from its exit status and the screen it left.
-    fn reason(&self, status: Option<u32>, screen: &str) -> String {
+    /// Why the terminal closed, from its exit status and the screen it left
+    /// -- or the last of its output, which says the same.
+    pub fn reason(&self, status: Option<u32>, screen: &str) -> String {
         let why = match self {
             Self::Shell => match status {
                 Some(0) | None => String::from("the shell ended."),

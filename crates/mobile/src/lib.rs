@@ -24,6 +24,8 @@
 uniffi::setup_scaffolding!();
 
 mod keys;
+mod terminal;
+pub use terminal::{rterm_name_problem, RtermListing, RtermSession, SshTerminal, TerminalEvents};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};

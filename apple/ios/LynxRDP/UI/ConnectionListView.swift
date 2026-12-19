@@ -8,13 +8,18 @@ struct ConnectionListView: View {
     @State private var showingKeys = false
     @State private var showingSettings = false
     @State private var session: SessionModel?
+    @State private var terminal: TerminalModel?
 
     var body: some View {
         NavigationStack {
             List {
                 ForEach(store.connections) { connection in
                     Button {
-                        session = SessionModel(connection: connection, keys: keys)
+                        if connection.isTerminal {
+                            terminal = TerminalModel(connection: connection, keys: keys)
+                        } else {
+                            session = SessionModel(connection: connection, keys: keys)
+                        }
                     } label: {
                         ConnectionRow(connection: connection, key: keys.key(connection.keyID))
                     }
@@ -33,6 +38,9 @@ struct ConnectionListView: View {
                         Button("Delete", systemImage: "trash", role: .destructive) { store.delete(connection.id) }
                     }
                 }
+            }
+            .fullScreenCover(item: $terminal) { model in
+                TerminalScreen(model: model) { terminal = nil }
             }
             .overlay {
                 if store.connections.isEmpty {
@@ -79,7 +87,7 @@ private struct ConnectionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "desktopcomputer")
+            Image(systemName: connection.isTerminal ? "terminal" : "desktopcomputer")
                 .font(.title2)
                 .foregroundStyle(.tint)
                 .frame(width: 36)
@@ -99,10 +107,15 @@ private struct ConnectionRow: View {
         var parts = ["\(connection.user)@\(connection.host)"]
         if let port = connection.sshPort, port != 22 { parts[0] += ":\(port)" }
         parts.append(key.map { "key \($0.name)" } ?? "password")
+        if connection.isTerminal && connection.useRterm { parts.append("rterm") }
         return parts.joined(separator: " · ")
     }
 }
 
 extension SessionModel: Identifiable {
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
+}
+
+extension TerminalModel: Identifiable {
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 }

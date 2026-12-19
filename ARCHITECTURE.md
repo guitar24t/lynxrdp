@@ -468,6 +468,13 @@ and the end of the session.
   keystore, handed to the core in memory for each connection. The app asks
   only for what it can show -- the local cursor, the text clipboard and
   resizing -- so the server never offers it files, images or drops.
+* **Terminals** are an `SshTerminal` (`crates/mobile/src/terminal.rs`): the
+  SSH connection, the host's rterm sessions, and a program on a terminal
+  whose bytes go both ways through `TerminalEvents`. The emulator is the
+  app's own -- SwiftTerm on iOS -- since a terminal view is what each
+  platform does best; what the core keeps is everything else, the same as
+  the desktop's, down to how an end is worded and whether it is final
+  (rterm's last line is read from the output's tail).
 
 ## Monitoring reports
 

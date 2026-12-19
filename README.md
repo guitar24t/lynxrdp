@@ -484,6 +484,11 @@ anyway. A program on the host can copy to this computer's clipboard (OSC 52,
 as rterm, tmux and vim do) unless the connection's **Share the clipboard**
 is off. Copying files to a terminal is not supported yet.
 
+The iPhone and iPad app has terminals too: choose **Terminal** as the
+connection's kind. Its keyboard bar has Esc, Ctrl, Tab and the arrows;
+pinch to change the text size. An rterm session is attached to again when
+the app comes back from the background.
+
 ## Managing running desktops
 
 Select a saved connection and choose **Connection > Running Desktops**.

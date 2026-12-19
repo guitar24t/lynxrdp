@@ -36,9 +36,10 @@ struct ConnectionEditor: View {
             Form {
                 Section {
                     Picker("Kind", selection: $connection.kind) {
-                        Text("LynxRDP over SSH").tag(Connection.Kind.lynx)
+                        Text("LynxRDP").tag(Connection.Kind.lynx)
                         Text("Windows").tag(Connection.Kind.windows)
                         Text("VNC").tag(Connection.Kind.vnc)
+                        Text("Terminal").tag(Connection.Kind.terminal)
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("kind")
@@ -47,6 +48,8 @@ struct ConnectionEditor: View {
                         ? "A Windows computer's own Remote Desktop, on your network or over a VPN. Turn it on in the computer's Settings > System > Remote Desktop. Sign in as Windows knows you: an account name, DOMAIN\\user, or a Microsoft account's e-mail address, with its password rather than the PIN."
                         : connection.isVnc
                         ? "A Mac's Screen Sharing -- turn it on in the Mac's Settings > General > Sharing, and sign in with your Mac account -- or any VNC server, with its VNC password."
+                        : connection.isTerminal
+                        ? "A terminal on any computer you can reach over SSH: its shell, or an rterm session that goes on running when you disconnect. Nothing needs installing there, except rterm for its sessions."
                         : "A desktop on a Linux server running LynxRDP, reached over SSH.")
                 }
                 Section {
@@ -80,16 +83,26 @@ struct ConnectionEditor: View {
                     windowsSections
                 } else if connection.isVnc {
                     vncSections
+                } else if connection.isTerminal {
+                    keySection
+                    Section {
+                        Toggle("Use rterm sessions", isOn: $connection.useRterm)
+                            .accessibilityIdentifier("useRterm")
+                    } footer: {
+                        Text("Connecting lists the computer's rterm sessions to attach to, or starts one. A session keeps running when you disconnect, and connecting again picks it up as it was. Ctrl-\\ detaches.")
+                    }
                 } else {
                     keySection
                 }
                 Section("Advanced") {
-                    HStack {
-                        TextField("Width", text: $width)
-                        Text("×")
-                        TextField("Height", text: $height)
+                    if !connection.isTerminal {
+                        HStack {
+                            TextField("Width", text: $width)
+                            Text("×")
+                            TextField("Height", text: $height)
+                        }
+                        .keyboardType(.numberPad)
                     }
-                    .keyboardType(.numberPad)
                     if connection.kind == .lynx {
                         TextField("LynxRDP port", text: $remotePort, prompt: Text("3390"))
                             .keyboardType(.numberPad)
@@ -146,7 +159,7 @@ struct ConnectionEditor: View {
         switch connection.kind {
         case .windows: "Windows account (optional)"
         case .vnc: connection.throughSSH ? "Mac or SSH account" : "Mac account (optional)"
-        case .lynx: "User"
+        case .lynx, .terminal: "User"
         }
     }
 

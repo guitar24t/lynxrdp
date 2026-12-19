@@ -161,3 +161,34 @@ fn rterm_sessions_are_listed_attached_detached_and_attached_again() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+#[test]
+fn rterm_off_the_path_ssh_gives_is_found_where_it_is_usually_installed() {
+    // Where CI's cargo and a Mac's Homebrew put it, neither of them on the
+    // PATH sshd gives a command.
+    let Some(installed) = find("rterm") else {
+        return skip("rterm is not installed");
+    };
+    let sockets = tempfile::tempdir().unwrap();
+    let dir = sockets.path().display().to_string();
+    let sshd = match Sshd::start_with(&format!("SetEnv RTERM_SOCKET_DIR={dir}\n")) {
+        Ok(sshd) => sshd,
+        Err(why) => return skip(&why),
+    };
+    let home = tempfile::tempdir().unwrap();
+    let session = connect(&sshd, home.path());
+    // Nothing is run as plain `rterm` until the host is known to put it in
+    // the test's own directory: the default one holds real sessions.
+    let env = session.exec("echo \"$RTERM_SOCKET_DIR\"", TIMEOUT).unwrap();
+    if String::from_utf8_lossy(&env.stdout).trim() != dir {
+        return skip("this sshd does not take SetEnv");
+    }
+    let mut rterm = Rterm::default();
+    let listed = rterm.list(&session, TIMEOUT).expect("found");
+    assert!(listed.is_empty(), "the test's own directory: {listed:?}");
+    eprintln!(
+        "found as {} (installed at {})",
+        rterm.command(),
+        installed.display()
+    );
+}

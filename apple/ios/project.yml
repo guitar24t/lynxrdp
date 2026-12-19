@@ -7,6 +7,13 @@ options:
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
+packages:
+  # The terminal view (MIT): an xterm emulator drawn in a UIView, with its
+  # own keyboard bar. The 1.x line, which has stayed the stable one while
+  # 1.99 brings in a new renderer.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    minorVersion: 1.21.0
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -31,6 +38,7 @@ targets:
       - path: LynxRDP
       - path: Generated/LynxRDPCore.swift
     dependencies:
+      - package: SwiftTerm
       # The Rust core, which the first build phase builds: a link to the
       # library for this platform and configuration. See build-rust.sh.
       - framework: Generated/liblynxrdp_mobile.a

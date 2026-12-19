@@ -47,10 +47,16 @@ jobs:
         run: python3 tools/check-startwm.py
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Rob Terminal, for the rterm tests -- the mobile core's are unit tests,
+      # so before those: from its repository, kept in the cache with the rest
+      # of ~/.cargo/bin.
+      - name: Install rterm
+        run: command -v rterm || cargo install --locked --git https://github.com/guitar24t/rterm rterm
       - run: cargo build --workspace --all-targets
-      # Set here too, and not only on the end-to-end steps below, because one
-      # ordinary unit test has an external dependency: x11/empty_drop.rs runs a
-      # python3 fixture for the empty-view contract. Its guard skips where
+      # Set here too, and not only on the end-to-end steps below, because
+      # ordinary unit tests have external dependencies: x11/empty_drop.rs runs a
+      # python3 fixture for the empty-view contract, and the mobile core's
+      # terminal tests a private sshd and rterm. Its guard skips where
       # python3 is absent, which is right on a developer's machine and wrong
       # here -- python3 arrives with the apt line above, so an absence is a
       # broken workflow and has to fail rather than quietly cover nothing.
@@ -99,17 +105,15 @@ jobs:
         env:
           LYNXRDP_REQUIRE_E2E: "1"
         run: cargo test -p lynxrdp-vnc --test e2e --test ssh --test xvnc -- --test-threads=4
-      # Rob Terminal, for the rterm tests: from its repository, kept in the
-      # cache with the rest of ~/.cargo/bin.
-      - name: Install rterm
-        run: command -v rterm || cargo install --locked --git https://github.com/guitar24t/rterm rterm
       # Terminals over the private sshd, and rterm sessions listed, attached
       # to and attached to again, in a directory of the test's own -- by
       # themselves, and through the Remote the desktop window drives.
       - name: SSH terminals and rterm
         env:
           LYNXRDP_REQUIRE_E2E: "1"
-        run: cargo test -p lynxrdp-rterm -p lynxrdp-term && cargo test -p lynxrdp-core --test terminal_remote
+        run: |
+          cargo test -p lynxrdp-rterm -p lynxrdp-term
+          cargo test -p lynxrdp-core --test terminal_remote
       - name: Monitoring report fixture
         run: cargo test -p lynxrdp-server --test report_fixture
       - name: Doc tests
@@ -302,6 +306,12 @@ jobs:
           key: ios
       - name: Install XcodeGen
         run: brew install xcodegen
+      # SwiftTerm, the terminal view, compiles Metal shaders; Xcode ships
+      # the Metal toolchain as a separate download.
+      - name: Install the Metal toolchain
+        run: |
+          xcodebuild -showComponent MetalToolchain | grep -q 'Status: installed' ||
+            xcodebuild -downloadComponent MetalToolchain
       - name: Build the Rust core and the Swift bindings
         env:
           LYNXRDP_RUST_PROFILE: debug
@@ -324,7 +334,7 @@ jobs:
           sys.exit("no iPhone simulator")')
           # Signed ad hoc: no certificate or team, but the app gets the
           # Keychain, without which importing a key cannot be tested.
-          xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP \
+          xcodebuild test -project LynxRDP.xcodeproj -scheme LynxRDP -skipPackagePluginValidation \
             -destination "id=$device" -derivedDataPath build/dd \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 

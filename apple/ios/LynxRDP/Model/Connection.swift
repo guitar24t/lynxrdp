@@ -14,6 +14,8 @@ struct Connection: Codable, Identifiable, Hashable {
         case windows
         /// A VNC server: a Mac's Screen Sharing, or any other.
         case vnc
+        /// A terminal on the host over SSH: its shell, or an rterm session.
+        case terminal
     }
 
     var id = UUID()
@@ -45,6 +47,9 @@ struct Connection: Codable, Identifiable, Hashable {
     /// SSH settings and key, rather than directly, which VNC does not
     /// encrypt.
     var throughSSH = false
+    /// A terminal lists the host's rterm sessions to attach to, rather than
+    /// opening a plain shell.
+    var useRterm = false
 
     init() {}
 
@@ -68,13 +73,15 @@ struct Connection: Codable, Identifiable, Hashable {
         sound = try c.decodeIfPresent(Bool.self, forKey: .sound) ?? true
         vncPort = try c.decodeIfPresent(UInt16.self, forKey: .vncPort)
         throughSSH = try c.decodeIfPresent(Bool.self, forKey: .throughSSH) ?? false
+        useRterm = try c.decodeIfPresent(Bool.self, forKey: .useRterm) ?? false
     }
 
     var isWindows: Bool { kind == .windows }
     var isVnc: Bool { kind == .vnc }
+    var isTerminal: Bool { kind == .terminal }
     /// Whether connecting makes an SSH connection, with this connection's
     /// SSH user, port and key.
-    var usesSSH: Bool { kind == .lynx || (isVnc && throughSSH) }
+    var usesSSH: Bool { kind == .lynx || isTerminal || (isVnc && throughSSH) }
     /// Whether the password that signs in is kept in the Keychain.
     var remembersPassword: Bool { (isWindows || isVnc) && rememberPassword }
 
