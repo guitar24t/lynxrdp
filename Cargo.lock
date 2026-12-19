@@ -3844,6 +3844,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lynxrdp-rterm"
+version = "0.1.5"
+dependencies = [
+ "crossbeam-channel",
+ "lynxrdp-ssh",
+ "lynxrdp-test-sshd",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "lynxrdp-server"
 version = "0.1.5"
 dependencies = [
@@ -3873,6 +3884,7 @@ version = "0.1.5"
 dependencies = [
  "anyhow",
  "bytes",
+ "crossbeam-channel",
  "hmac 0.13.0",
  "log",
  "rand 0.10.5",
@@ -3884,6 +3896,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lynxrdp-test-sshd"
+version = "0.1.5"
+dependencies = [
+ "lynxrdp-ssh",
+ "tempfile",
+]
+
+[[package]]
 name = "lynxrdp-vnc"
 version = "0.1.5"
 dependencies = [
@@ -3892,6 +3912,7 @@ dependencies = [
  "log",
  "lynxrdp-proto",
  "lynxrdp-ssh",
+ "lynxrdp-test-sshd",
  "lynxrdp-vnc-testserver",
  "tempfile",
  "tokio",

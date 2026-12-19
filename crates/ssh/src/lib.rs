@@ -33,12 +33,14 @@ pub mod keys;
 pub mod known_hosts;
 pub mod options;
 mod prompt;
+mod pty;
 mod runtime;
 mod session;
 mod stream;
 
 pub use options::{Options, StrictHostKeyChecking};
 pub use prompt::{HostKeyQuestion, NoPrompts, Prompter};
+pub use pty::{PtyChannel, PtyEvent};
 pub use session::{Cancel, ExecOutput, ForwardedStream, Remote, Session, Target};
 pub use stream::ChannelStream;
 
