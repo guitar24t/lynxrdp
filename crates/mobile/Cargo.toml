@@ -27,6 +27,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 lynxrdp-core = { path = "../core" }
 lynxrdp-ssh = { path = "../ssh" }
 lynxrdp-rdp = { path = "../rdp" }
+lynxrdp-vnc = { path = "../vnc" }
 lynxrdp-proto = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
@@ -37,4 +38,5 @@ uniffi = { version = "0.33", default-features = false, features = ["macro-scaffo
 
 [dev-dependencies]
 lynxrdp-rdp-testserver = { path = "../rdp-testserver" }
+lynxrdp-vnc-testserver = { path = "../vnc-testserver" }
 tempfile = "3"

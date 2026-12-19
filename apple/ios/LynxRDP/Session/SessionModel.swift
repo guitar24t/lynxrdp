@@ -57,18 +57,18 @@ final class SessionModel {
         Task.detached(priority: .userInitiated) {
             do {
                 var identity: Identity?
-                if !connection.isWindows, let keyID = connection.keyID {
+                if connection.usesSSH, let keyID = connection.keyID {
                     // May ask for Face ID, so not on the main thread.
                     let data = try Keychain.load(id: keyID, reason: "Use \(keyName) to connect")
                     identity = Identity(privateKey: String(decoding: data, as: UTF8.self), passphrase: nil)
                 }
-                // A remembered Windows password, behind Touch ID or Face ID.
-                // Cancelled or missing, it is asked for instead.
-                let remembered = connection.isWindows && connection.rememberPassword
+                // A remembered Windows or VNC password, behind Touch ID or
+                // Face ID. Cancelled or missing, it is asked for instead.
+                let remembered = connection.remembersPassword
                     ? PasswordKeychain.load(for: connection.id, reason: "Sign in to \(connection.title)")
                     : nil
                 let settings = ConnectionSettings(
-                    protocol: connection.isWindows ? .rdp : .lynx,
+                    protocol: connection.isWindows ? .rdp : connection.isVnc ? .vnc : .lynx,
                     host: connection.host,
                     user: connection.user,
                     sshPort: connection.sshPort,
@@ -81,7 +81,9 @@ final class SessionModel {
                     password: remembered,
                     scale: scale,
                     sound: connection.sound,
-                    pinsPath: AppFiles.rdpPins.path
+                    pinsPath: AppFiles.rdpPins.path,
+                    vncPort: connection.vncPort,
+                    throughSsh: connection.throughSSH
                 )
                 let desktop = try RemoteDesktop.connect(
                     settings: settings, identity: identity, questions: questions, events: bridge)
@@ -89,7 +91,7 @@ final class SessionModel {
                 // Signed in: keep the password if the user asked, and it is
                 // not the one just read back.
                 if remembered == nil || desktop.signedIn()?.password != remembered,
-                   connection.isWindows, connection.rememberPassword,
+                   connection.remembersPassword,
                    let signedIn = desktop.signedIn() {
                     PasswordKeychain.store(signedIn.password, for: connection.id)
                 }
@@ -107,6 +109,9 @@ final class SessionModel {
 
     /// Whether this is a Windows computer's Remote Desktop.
     var isWindows: Bool { connection.isWindows }
+
+    /// Whether this is a VNC server.
+    var isVnc: Bool { connection.isVnc }
 
     /// Ask for a different desktop size, as when the screen turns.
     func requestResize(width: UInt16, height: UInt16) {

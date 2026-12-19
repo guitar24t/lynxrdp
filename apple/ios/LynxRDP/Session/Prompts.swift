@@ -14,6 +14,10 @@ struct PromptRequest: Identifiable {
         /// The Windows password; with a place for the account when none was
         /// given, and saying so when the last one was refused.
         case windowsPassword(endpoint: String, user: String, retry: Bool)
+        /// A VNC server's password. For a Mac, `account` is its account,
+        /// empty when not known yet and then asked for too; `nil` is any
+        /// other server, which has only a password.
+        case vncPassword(endpoint: String, account: String?, retry: Bool)
     }
 
     let id = UUID()
@@ -108,5 +112,11 @@ final class AppQuestions: Questions, @unchecked Sendable {
         let answer = center.ask(.windowsPassword(endpoint: endpoint, user: user, retry: retry))
         guard let password = answer.text else { return nil }
         return PasswordReply(user: answer.user, password: password)
+    }
+
+    func vncPassword(endpoint: String, account: String?, retry: Bool) -> PasswordReply? {
+        let answer = center.ask(.vncPassword(endpoint: endpoint, account: account, retry: retry))
+        guard let password = answer.text else { return nil }
+        return PasswordReply(user: answer.user ?? account, password: password)
     }
 }

@@ -70,6 +70,13 @@ certificate and its thumbprint, the password, the desktop, and the phone
 turned to landscape -- then checks from the server's log that the desktop was
 asked for at the portrait size and then the landscape one.
 
+`./test-vnc-server.sh` does the same for VNC: LynxRDP's VNC test server
+(`crates/vnc-testserver`) answers as a Mac, and the UI test
+`ConnectToVncTests` adds a VNC connection, gives the Mac's account and
+password, sees the desktop and its pointer, and turns the phone; the script
+checks the app signed in with Apple's sign-in and never asked a Mac's screen
+to change size.
+
 ### Running on a device, and TestFlight
 
 Put your team in `Local.xcconfig` beside `project.yml`
@@ -109,6 +116,14 @@ app uses standard encryption (SSH).
   decoded by VideoToolbox; the computer's sound plays; clipboard text is
   shared; a hardware keyboard sends its physical keys so Windows applies its
   own layout, and the control bar has Ctrl+Alt+Del.
+* **Macs and other VNC servers**: a connection's kind can be **VNC**. A
+  Mac's Screen Sharing asks for the Mac account's name and password, as
+  Apple's own app does; any other server for its VNC password, if it has
+  one. VNC is not encrypted, so **Through SSH** sends it through SSH to the
+  computer with this connection's key and host key check (a Mac needs
+  Remote Login on). A Mac's screen stays its own size, zoomed to fit and
+  panned like any desktop; a password can be remembered in the Keychain as
+  for Windows.
 * **App lock** (Settings, off until turned on): a PIN of 4 to 8 digits, and
   Touch ID or Face ID to unlock if you want, asked when the app opens and
   when you come back to it -- at once, or after 1, 5 or 15 minutes away.

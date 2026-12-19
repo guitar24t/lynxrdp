@@ -3,8 +3,8 @@ import Observation
 
 /// A saved connection: where and how to connect. Never a password or a
 /// passphrase in here -- the key it uses is named by id, and its private
-/// half is in the Keychain; a Windows password the user chose to remember is
-/// in the Keychain too, under this connection's id.
+/// half is in the Keychain; a Windows or VNC password the user chose to
+/// remember is in the Keychain too, under this connection's id.
 struct Connection: Codable, Identifiable, Hashable {
     /// What a connection speaks.
     enum Kind: String, Codable, CaseIterable {
@@ -12,13 +12,16 @@ struct Connection: Codable, Identifiable, Hashable {
         case lynx
         /// A Windows computer's own Remote Desktop.
         case windows
+        /// A VNC server: a Mac's Screen Sharing, or any other.
+        case vnc
     }
 
     var id = UUID()
     var name: String = ""
     var kind: Kind = .lynx
     var host: String = ""
-    /// The SSH user, or the Windows account.
+    /// The SSH user, the Windows account, or a Mac's account (which is the
+    /// SSH user too, through SSH).
     var user: String = ""
     var sshPort: UInt16?
     /// The LynxRDP port on the server's loopback interface.
@@ -36,6 +39,12 @@ struct Connection: Codable, Identifiable, Hashable {
     var rememberPassword = false
     /// Play the Windows computer's sound here.
     var sound = true
+    /// The VNC server's port; `nil` is 5900.
+    var vncPort: UInt16?
+    /// Reach the VNC server through SSH to the host, with this connection's
+    /// SSH settings and key, rather than directly, which VNC does not
+    /// encrypt.
+    var throughSSH = false
 
     init() {}
 
@@ -57,9 +66,17 @@ struct Connection: Codable, Identifiable, Hashable {
         rdpPort = try c.decodeIfPresent(UInt16.self, forKey: .rdpPort)
         rememberPassword = try c.decodeIfPresent(Bool.self, forKey: .rememberPassword) ?? false
         sound = try c.decodeIfPresent(Bool.self, forKey: .sound) ?? true
+        vncPort = try c.decodeIfPresent(UInt16.self, forKey: .vncPort)
+        throughSSH = try c.decodeIfPresent(Bool.self, forKey: .throughSSH) ?? false
     }
 
     var isWindows: Bool { kind == .windows }
+    var isVnc: Bool { kind == .vnc }
+    /// Whether connecting makes an SSH connection, with this connection's
+    /// SSH user, port and key.
+    var usesSSH: Bool { kind == .lynx || (isVnc && throughSSH) }
+    /// Whether the password that signs in is kept in the Keychain.
+    var remembersPassword: Bool { (isWindows || isVnc) && rememberPassword }
 
     var title: String {
         if !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
@@ -70,8 +87,9 @@ struct Connection: Codable, Identifiable, Hashable {
     var problem: String? {
         if host.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the host." }
         if host.contains(where: \.isWhitespace) { return "The host must not contain spaces." }
-        // A Windows account may be left out, and is asked for.
-        if !isWindows && user.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the user name." }
+        // A Windows or Mac account may be left out, and is asked for; SSH
+        // needs one.
+        if usesSSH && user.trimmingCharacters(in: .whitespaces).isEmpty { return "Enter the user name." }
         if (width == nil) != (height == nil) { return "Give both a width and a height, or neither." }
         if let w = width, let h = height, w < 640 || h < 480 {
             return "The desktop must be at least 640x480."

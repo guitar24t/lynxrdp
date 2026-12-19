@@ -299,6 +299,14 @@ impl lynxrdp_mobile::Questions for NoQuestions {
     ) -> Option<lynxrdp_mobile::PasswordReply> {
         None
     }
+    fn vnc_password(
+        &self,
+        _endpoint: String,
+        _account: Option<String>,
+        _retry: bool,
+    ) -> Option<lynxrdp_mobile::PasswordReply> {
+        None
+    }
 }
 
 /// The mobile apps' core, exactly as the iOS app drives it -- a key held in
@@ -335,6 +343,8 @@ fn the_mobile_core_reaches_a_real_session() {
         scale: 100,
         sound: false,
         pins_path: app.path().join("rdp_hosts").display().to_string(),
+        vnc_port: None,
+        through_ssh: false,
     };
     let identity = lynxrdp_mobile::Identity {
         private_key: std::fs::read_to_string(&sshd.key).unwrap(),

@@ -129,6 +129,31 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(c.problem)
     }
 
+    func testAVncConnectionNeedsAnAccountOnlyForSSH() {
+        var c = Connection()
+        c.kind = .vnc
+        c.host = "mac.local"
+        XCTAssertNil(c.problem, "a Mac's account is asked for when needed")
+        XCTAssertFalse(c.usesSSH)
+        c.throughSSH = true
+        XCTAssertTrue(c.usesSSH)
+        XCTAssertEqual(c.problem, "Enter the user name.", "SSH needs one")
+        c.rememberPassword = true
+        XCTAssertTrue(c.remembersPassword)
+        c.kind = .lynx
+        XCTAssertFalse(c.remembersPassword, "a LynxRDP connection has no password to keep")
+    }
+
+    func testAConnectionSavedBeforeVncReadsAsItWas() throws {
+        let id = UUID()
+        let json = #"{"id":"\#(id.uuidString)","kind":"windows","host":"pc","user":"rob","rememberPassword":true}"#
+        let c = try JSONDecoder().decode(Connection.self, from: Data(json.utf8))
+        XCTAssertEqual(c.kind, .windows)
+        XCTAssertNil(c.vncPort)
+        XCTAssertFalse(c.throughSSH)
+        XCTAssertTrue(c.remembersPassword)
+    }
+
     func testConnectionsSurviveARestart() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
