@@ -42,7 +42,9 @@ final class AppModel {
     /// it protected is gone with it, so nothing is given away.
     func eraseEverything() {
         keys.deleteAll()
+        PasswordKeychain.deleteAll()
         connections.deleteAll()
+        try? FileManager.default.removeItem(at: AppFiles.rdpPins)
         try? FileManager.default.removeItem(at: AppFiles.knownHosts)
         lock.disable()
     }

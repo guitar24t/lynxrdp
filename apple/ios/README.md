@@ -63,6 +63,13 @@ It saves screenshots of each step under `build/ui-test-screenshots`.
 `./test-server-vm.sh info` prints what to type into the app to connect by
 hand, and `down` deletes the VM.
 
+`./test-rdp-server.sh` does the same for Windows Remote Desktop, with no VM:
+it runs IronRDP's test server (`crates/rdp-testserver`) on this Mac and the
+UI test `ConnectToWindowsTests` against it -- a Windows connection, the
+certificate and its thumbprint, the password, the desktop, and the phone
+turned to landscape -- then checks from the server's log that the desktop was
+asked for at the portrait size and then the landscape one.
+
 ### Running on a device, and TestFlight
 
 Put your team in `Local.xcconfig` beside `project.yml`
@@ -89,6 +96,19 @@ app uses standard encryption (SSH).
   half by mistake says so. Or make a key and share the public half (Keys >
   a key > Share) into the server's `~/.ssh/authorized_keys`. A connection
   with no key asks for the password each time.
+* **Windows computers**: a connection's kind can be **Windows Remote
+  Desktop**, for a Windows computer's own Remote Desktop on the network or a
+  VPN. The first connection shows the computer's certificate and its
+  thumbprint and asks whether to trust it; the password is asked for each
+  time unless the connection remembers it, in the Keychain behind Touch ID
+  or Face ID. The desktop is sized to the screen in its current orientation,
+  clear of the Dynamic Island and home indicator, at the device's full
+  resolution with Windows scaling it (the screen's scale on an iPad, two
+  thirds of it on a phone: 200% on a 3x iPhone), and follows the screen
+  round when it turns or the window changes size. Video comes as H.264,
+  decoded by VideoToolbox; the computer's sound plays; clipboard text is
+  shared; a hardware keyboard sends its physical keys so Windows applies its
+  own layout, and the control bar has Ctrl+Alt+Del.
 * **App lock** (Settings, off until turned on): a PIN of 4 to 8 digits, and
   Touch ID or Face ID to unlock if you want, asked when the app opens and
   when you come back to it -- at once, or after 1, 5 or 15 minutes away.

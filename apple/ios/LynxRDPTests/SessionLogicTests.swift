@@ -144,3 +144,30 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(ConnectionStore(url: url).connections.isEmpty)
     }
 }
+
+final class WindowsDesktopTests: XCTestCase {
+    func testAnIPadGetsItsPixelsAtItsOwnScale() {
+        let d = WindowsDesktop.size(points: CGSize(width: 1180, height: 820), scale: 2, pad: true)
+        XCTAssertEqual(d.width, 2360)
+        XCTAssertEqual(d.height, 1640)
+        XCTAssertEqual(d.scale, 200)
+    }
+
+    func testAPhoneFollowsItsOrientationAtTwoThirdsOfItsScale() {
+        let landscape = WindowsDesktop.size(points: CGSize(width: 874, height: 402), scale: 3, pad: false)
+        XCTAssertEqual(landscape.width, 2622)
+        XCTAssertEqual(landscape.height, 1206)
+        XCTAssertEqual(landscape.scale, 200, "a 3x phone: about 1311 by 603 at 200%")
+        let portrait = WindowsDesktop.size(points: CGSize(width: 402, height: 874), scale: 3, pad: false)
+        XCTAssertEqual(portrait.width, 1206)
+        XCTAssertEqual(portrait.height, 2622)
+        let older = WindowsDesktop.size(points: CGSize(width: 667, height: 375), scale: 2, pad: false)
+        XCTAssertEqual(older.scale, 125, "a 2x phone, at the nearest step to 133%")
+    }
+
+    func testAWidthIsEvenAndWithinWindowsLimits() {
+        let d = WindowsDesktop.size(points: CGSize(width: 500.5, height: 50), scale: 1, pad: true)
+        XCTAssertEqual(d.width % 2, 0)
+        XCTAssertEqual(d.height, 200, "at least 200")
+    }
+}

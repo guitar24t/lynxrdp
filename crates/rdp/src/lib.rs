@@ -23,7 +23,10 @@ mod vt;
 
 pub use certs::{fingerprint, thumbprint, CertificatePins, PinCheck};
 pub use h264::available as h264_available;
-pub use input::{ctrl_alt_del, scancode, scancode_for_code, scancode_for_hid_usage, Button, Input};
+pub use input::{
+    code_for_hid_usage, ctrl_alt_del, scancode, scancode_for_code, scancode_for_hid_usage, Button,
+    Input,
+};
 pub use prompt::{CertificateDetails, PasswordAnswer, PasswordQuestionAnswer, Questions};
 pub use session::{RdpClient, RdpEvent, Waker};
 pub use target::{endpoint, parse_destination, split_account, RdpTarget, DEFAULT_PORT};

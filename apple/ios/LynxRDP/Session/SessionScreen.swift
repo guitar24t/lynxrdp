@@ -12,11 +12,13 @@ struct SessionScreen: View {
     @State private var desktopView: DesktopView?
     @State private var resumeOnActive = false
     @State private var controlsExpanded = true
+    @State private var resizeTask: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .top) {
             DesktopRepresentable(model: model, view: $desktopView)
                 .ignoresSafeArea()
+                .onGeometryChange(for: CGSize.self, of: { $0.size }, action: viewChanged)
             controls
             status
         }
@@ -27,7 +29,7 @@ struct SessionScreen: View {
             PromptSheet(request: request, center: model.prompts)
                 .interactiveDismissDisabled()
         }
-        .onAppear { model.connect(size: requestedSize()) }
+        .onAppear { model.connect(size: requestedSize(), scale: requestedScale()) }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
@@ -43,7 +45,7 @@ struct SessionScreen: View {
                     // Not behind the lock: the desktop would be drawing,
                     // and its prompts asking, under the PIN pad.
                     lock.whenUnlocked { [model] in
-                        if case .ended = model.state { model.connect(size: requestedSize()) }
+                        if case .ended = model.state { model.connect(size: requestedSize(), scale: requestedScale()) }
                     }
                 }
             default:
@@ -72,6 +74,9 @@ struct SessionScreen: View {
                 }
                 control("arrow.down.right.and.arrow.up.left", "Fit the desktop to the screen") {
                     desktopView?.fitToScreen()
+                }
+                if model.isWindows {
+                    control("lock.shield", "Send Ctrl+Alt+Del") { model.ctrlAltDel() }
                 }
                 control("xmark", "Disconnect") {
                     model.disconnect()
@@ -127,7 +132,7 @@ struct SessionScreen: View {
                 HStack {
                     Button("Close") { onClose() }
                         .buttonStyle(.bordered)
-                    Button("Reconnect") { model.connect(size: requestedSize()) }
+                    Button("Reconnect") { model.connect(size: requestedSize(), scale: requestedScale()) }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -160,11 +165,52 @@ struct SessionScreen: View {
     /// pan and zoom around.
     private func requestedSize() -> (UInt16, UInt16) {
         if let w = model.connection.width, let h = model.connection.height { return (w, h) }
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return (1280, 800) }
+        if model.isWindows {
+            let d = WindowsDesktop.size(points: safeArea, scale: UIScreen.main.scale, pad: isPad)
+            return (d.width, d.height)
+        }
+        guard isPad else { return (1280, 800) }
         let screen = UIScreen.main.bounds.size
         let long = Int(max(screen.width, screen.height)) & ~1
         let short = Int(min(screen.width, screen.height)) & ~1
         return (UInt16(clamping: long), UInt16(clamping: short))
+    }
+
+    private func requestedScale() -> UInt32 {
+        guard model.isWindows, model.connection.width == nil else { return 100 }
+        return WindowsDesktop.size(points: safeArea, scale: UIScreen.main.scale, pad: isPad).scale
+    }
+
+    /// The part of the screen clear of the Dynamic Island, the camera
+    /// housing and the home indicator, in points: what a Windows desktop is
+    /// sized to, so its taskbar and corners are never under them. The same
+    /// area the session view measures once it is laid out, so connecting
+    /// asks for the size the view will ask for and Windows is not resized
+    /// straight after.
+    private var safeArea: CGSize {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first
+        let bounds = window?.bounds.size ?? UIScreen.main.bounds.size
+        let insets = window?.safeAreaInsets ?? .zero
+        return CGSize(width: bounds.width - insets.left - insets.right,
+                      height: bounds.height - insets.top - insets.bottom)
+    }
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// The screen turned, or the app's window changed size (Split View, Stage
+    /// Manager): a Windows desktop follows, once it settles. A connection
+    /// with a size of its own keeps it.
+    private func viewChanged(to points: CGSize) {
+        guard model.isWindows, model.connection.width == nil, points.width > 0, points.height > 0 else { return }
+        resizeTask?.cancel()
+        resizeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, model.state == .connected else { return }
+            let d = WindowsDesktop.size(points: points, scale: UIScreen.main.scale, pad: isPad)
+            model.requestResize(width: d.width, height: d.height)
+        }
     }
 }
 
@@ -194,6 +240,7 @@ struct PromptSheet: View {
     let request: PromptRequest
     let center: PromptCenter
     @State private var text = ""
+    @State private var account = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -226,6 +273,41 @@ struct PromptSheet: View {
                     } footer: {
                         Text("LynxRDP has not connected to this computer before. If you can, check that this fingerprint matches the one the computer shows for `ssh-keygen -lf /etc/ssh/ssh_host_\(shortType(key.algorithm))_key.pub`. Once trusted, a different key is refused.")
                     }
+                case .certificate(let certificate):
+                    Section {
+                        LabeledContent("Computer", value: certificate.endpoint)
+                        LabeledContent("Issued to", value: certificate.subject)
+                        LabeledContent("Expires", value: certificate.notAfter)
+                    } header: {
+                        Text("New Windows computer")
+                    }
+                    Section {
+                        FingerprintText(certificate.thumbprint)
+                            .accessibilityIdentifier("thumbprint")
+                    } header: {
+                        Text("Thumbprint")
+                    } footer: {
+                        Text("LynxRDP has not connected to this computer before, and nothing vouches for its Remote Desktop certificate. If you can, check this matches the thumbprint the computer shows in Certificates (Local Computer) > Remote Desktop. Once trusted, a different certificate is refused.")
+                    }
+                case .windowsPassword(let endpoint, let user, let retry):
+                    Section {
+                        if user.isEmpty {
+                            TextField("Windows account", text: $account)
+                                .textContentType(.username)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .accessibilityIdentifier("windows-account")
+                        }
+                        SecureField("Password", text: $text)
+                            .textContentType(.password)
+                            .focused($focused)
+                            .accessibilityIdentifier("windows-password")
+                            .onSubmit(signIn)
+                    } header: {
+                        Text(retry ? "Windows refused that password. Try again." : "\(user.isEmpty ? "Your account" : user) at \(endpoint)")
+                    } footer: {
+                        Text("Kept only if this connection is set to remember it, in this device's Keychain.")
+                    }
                 }
             }
             .navigationTitle(title)
@@ -238,8 +320,10 @@ struct PromptSheet: View {
                     switch request.kind {
                     case .secret:
                         Button("Continue") { center.answer(text: text) }
-                    case .hostKey:
+                    case .hostKey, .certificate:
                         Button("Trust") { center.answer(trusted: true) }
+                    case .windowsPassword:
+                        Button("Sign In", action: signIn)
                     }
                 }
             }
@@ -249,8 +333,16 @@ struct PromptSheet: View {
     }
 
     private var title: String {
-        if case .hostKey = request.kind { return "Trust this computer?" }
-        return "SSH"
+        switch request.kind {
+        case .hostKey, .certificate: "Trust this computer?"
+        case .windowsPassword: "Windows Password"
+        case .secret: "SSH"
+        }
+    }
+
+    private func signIn() {
+        let typed = account.trimmingCharacters(in: .whitespaces)
+        center.answer(text: text, user: typed.isEmpty ? nil : typed)
     }
 
     private func shortType(_ algorithm: String) -> String {
@@ -280,5 +372,26 @@ struct FingerprintText: View {
             .minimumScaleFactor(0.4)
             .textSelection(.enabled)
             .accessibilityIdentifier("fingerprint")
+    }
+}
+
+/// The desktop a Windows session asks for, to fit a view of the device.
+///
+/// The view's pixels, in its current orientation, so Windows draws the
+/// desktop sharp and the right way up; and Windows' own display scaling for
+/// the device -- the screen's on an iPad (200% on a 2x iPad), two thirds of
+/// it on a phone (200% on a 3x iPhone), so a phone's desktop has room to work
+/// in and still fits the screen without panning.
+enum WindowsDesktop {
+    /// The scales Windows offers.
+    static let steps: [UInt32] = [100, 125, 150, 175, 200, 225, 250, 300]
+
+    static func size(points: CGSize, scale: CGFloat, pad: Bool) -> (width: UInt16, height: UInt16, scale: UInt32) {
+        func pixels(_ p: CGFloat) -> UInt16 {
+            UInt16(clamping: min(max(Int((p * scale).rounded()), 200), 8192) & ~1)
+        }
+        let want = Double(scale) * 100 * (pad ? 1 : 2.0 / 3)
+        let windows = steps.min { abs(Double($0) - want) < abs(Double($1) - want) } ?? 100
+        return (pixels(points.width), pixels(points.height), windows)
     }
 }

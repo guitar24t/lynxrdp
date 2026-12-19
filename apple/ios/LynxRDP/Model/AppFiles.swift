@@ -45,6 +45,7 @@ enum AppFiles {
         let fm = FileManager.default
         guard !fm.fileExists(atPath: keys.path), !fm.fileExists(atPath: connections.path) else { return }
         Keychain.deleteAll()
+        PasswordKeychain.deleteAll()
         KeychainPINStore().save(nil)
     }
 
@@ -57,6 +58,9 @@ enum AppFiles {
     /// The hosts the user has trusted, in OpenSSH's format. The Rust core
     /// reads and appends to it.
     static var knownHosts: URL { directory.appendingPathComponent("known_hosts") }
+
+    /// Windows computers' Remote Desktop certificates, trusted on first use.
+    static var rdpPins: URL { directory.appendingPathComponent("rdp_hosts") }
 }
 
 /// Read and write a Codable value as JSON, atomically, so a crash mid-write
