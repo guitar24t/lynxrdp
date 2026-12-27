@@ -19,6 +19,9 @@ members = [
     "crates/server",
     "crates/client",
 ]
+# Other people's code, kept here with changes: not this workspace's to lint
+# or format.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.5"
@@ -65,3 +68,8 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# vnc-rs 0.6.1 with LynxRDP's changes: see vendor/vnc-rs/LYNXRDP.md, which
+# also says why it is not to be updated from upstream.
+[patch.crates-io]
+vnc-rs = { path = "vendor/vnc-rs" }

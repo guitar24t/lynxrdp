@@ -377,7 +377,8 @@ a tone, ported from WRHS; it is a test fixture, never shipped.
 
 ## VNC
 
-`crates/vnc` (`lynxrdp-vnc`) is a VNC client on vnc-rs, with no user
+`crates/vnc` (`lynxrdp-vnc`) is a VNC client on vnc-rs (a copy with a few
+changes, in `vendor/vnc-rs`; its `LYNXRDP.md` says what and why), with no user
 interface, like the RDP one. `VncClient::connect` runs on a thread of its
 own with a single-threaded tokio runtime, making the SSH connection first
 when the server is reached through SSH (`Session::forward_stream` gives a
