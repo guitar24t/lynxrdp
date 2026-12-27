@@ -302,7 +302,12 @@ screenshotted from a shell without the Screen Recording permission.
 
 **The VNC client is `crates/vnc`** (`lynxrdp-vnc`, on vnc-rs). Its tests
 run against `crates/vnc-testserver`, LynxRDP's own RFB server, and in CI
-against TigerVNC's Xvnc. What vnc-rs does that has to be worked around:
+against TigerVNC's Xvnc. vnc-rs itself is a copy in `vendor/vnc-rs`, 0.6.1
+with a few changes (`LYNXRDP.md` there lists them): **do not move it to a
+later version**, whose licence is no longer an open-source one, and mark a
+change to it `LynxRDP:`. Its own tests run with `cargo test --manifest-path
+vendor/vnc-rs/Cargo.toml --target-dir target/scratch`; delete the
+`Cargo.lock` that leaves. What vnc-rs does that has to be worked around:
 
 - It cannot be told a server is a Mac after it has started, and a Mac's
   sign-in needs the account and password up front: so `connect` reads the

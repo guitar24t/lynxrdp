@@ -88,6 +88,17 @@ fn close(a: u32, b: [u8; 3]) -> bool {
 }
 
 fn wait_for_pattern(client: &mut VncClient, timeout: Duration) -> Result<(), String> {
+    wait_for_pattern_at(client, (1024, 768), timeout)
+}
+
+/// The pattern, filling a desktop of `size`: red near its left edge, blue
+/// near its right.
+fn wait_for_pattern_at(
+    client: &mut VncClient,
+    size: (u32, u32),
+    timeout: Duration,
+) -> Result<(), String> {
+    let (left_x, right_x, y) = (100, size.0 - 124, size.1 - 100);
     let deadline = Instant::now() + timeout;
     let mut frames = 0;
     while Instant::now() < deadline {
@@ -99,8 +110,8 @@ fn wait_for_pattern(client: &mut VncClient, timeout: Duration) -> Result<(), Str
             }
         }
         let fb = client.framebuffer();
-        if fb.width() == 1024 && fb.height() == 768 {
-            let (left, right) = (fb.get(100, 400), fb.get(900, 400));
+        if (fb.width(), fb.height()) == size {
+            let (left, right) = (fb.get(left_x, y), fb.get(right_x, y));
             if close(left, lynxrdp_vnc_testserver::RED)
                 && close(right, lynxrdp_vnc_testserver::BLUE)
             {
@@ -113,8 +124,8 @@ fn wait_for_pattern(client: &mut VncClient, timeout: Duration) -> Result<(), Str
         "no pattern after {frames} frames: {}x{}, left {:06x}, right {:06x}",
         fb.width(),
         fb.height(),
-        fb.get(100.min(fb.width() - 1), 400.min(fb.height() - 1)),
-        fb.get(900.min(fb.width() - 1), 400.min(fb.height() - 1)),
+        fb.get(left_x.min(fb.width() - 1), y.min(fb.height() - 1)),
+        fb.get(right_x.min(fb.width() - 1), y.min(fb.height() - 1)),
     ))
 }
 
@@ -298,6 +309,48 @@ fn the_picture_draws_in_each_encoding() {
             Some(Observed::Picture(encoding)),
         );
     }
+}
+
+/// Three monitors side by side, as a TightVNC server on Windows serves them,
+/// and a 6K display: more pixels than one 4K screen, which vnc-rs refuses as
+/// published.
+#[test]
+fn a_desktop_bigger_than_a_4k_screen_draws_to_its_edges() {
+    for (size, encoding) in [
+        ((7280, 1440), Encoding::Tight),
+        ((7280, 1440), Encoding::Zrle),
+        ((7280, 1440), Encoding::Raw),
+        ((6016, 3384), Encoding::Tight),
+    ] {
+        let fixture = Fixture::start(Options {
+            auth: Auth::Password,
+            password: "pass".into(),
+            width: size.0,
+            height: size.1,
+            fps: 2,
+            encoding: Some(encoding),
+            ..Options::default()
+        });
+        let mut client = VncClient::connect(fixture.target(), Answers::new(&[("", "pass")]), None)
+            .unwrap_or_else(|e| panic!("{size:?} {encoding:?}: {e:#}"));
+        let size = (u32::from(size.0), u32::from(size.1));
+        assert_eq!(client.size(), size);
+        wait_for_pattern_at(&mut client, size, Duration::from_secs(60))
+            .unwrap_or_else(|e| panic!("{size:?} {encoding:?}: {e}"));
+    }
+}
+
+#[test]
+fn a_desktop_too_big_to_show_is_refused_with_its_size() {
+    let fixture = Fixture::start(Options {
+        auth: Auth::None,
+        width: 20_000,
+        height: 1_000,
+        fps: 1,
+        ..Options::default()
+    });
+    let error = VncClient::connect(fixture.target(), Answers::new(&[]), None).unwrap_err();
+    assert!(format!("{error:#}").contains("20000x1000"), "{error:#}");
 }
 
 #[test]

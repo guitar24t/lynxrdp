@@ -763,6 +763,7 @@ cd tools/lynxrdp-monitor && pip install -r requirements.txt && ./lynxrdp-monitor
 | `crates/server` | `lynxrdpd` (daemon) and `lynxrdp-session` (per-user session). Linux only. |
 | `crates/client` | `lynxrdp` GUI client and the headless client library. |
 | `apple/ios` | The iPhone and iPad app (SwiftUI) over `crates/mobile`; see its README for building. |
+| `vendor/vnc-rs` | The VNC protocol library `crates/vnc` uses, with LynxRDP's changes; see its `LYNXRDP.md`. |
 | `packaging/` | nfpm configs, systemd unit, PAM files, `startwm.sh`, the logrotate snippet, the NSIS installer, the macOS bundle and disk image scripts. |
 | `assets/` | The application icon: one SVG and the PNG, `.ico` and `.icns` forms generated from it. |
 | `tools/lynxrdp-monitor` | PySide6 viewer for the optional heartbeat reports. |
@@ -777,7 +778,8 @@ MIT.
 
 The client includes IronRDP (MIT or Apache-2.0), alacritty_terminal
 (Apache-2.0), the Hack font (MIT, with the Bitstream Vera licence) and
-Noto Emoji (OFL-1.1) by way of egui, symphonia's AAC decoder (MPL-2.0) and, on Linux, Cisco's OpenH264 (BSD-2-Clause), which the client
-builds from source. Cisco's H.264 patent licence covers only the OpenH264
+Noto Emoji (OFL-1.1) by way of egui, vnc-rs 0.6.1 (MIT), symphonia's AAC
+decoder (MPL-2.0) and, on Linux, Cisco's OpenH264 (BSD-2-Clause), which the
+client builds from source. Cisco's H.264 patent licence covers only the OpenH264
 binaries Cisco itself distributes, not a build like this one; on Windows and
 Apple platforms H.264 is decoded by the operating system instead.
