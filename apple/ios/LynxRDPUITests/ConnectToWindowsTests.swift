@@ -2,7 +2,8 @@ import XCTest
 
 /// The app, end to end, against a Remote Desktop server: add a Windows
 /// connection, trust the computer's certificate, give the password, see the
-/// desktop, turn the phone and have the desktop follow, disconnect.
+/// desktop, have the keyboard go over it, turn the phone and have the
+/// desktop follow, disconnect.
 ///
 /// Run by `test-rdp-server.sh`, which starts IronRDP's test server on the
 /// Mac (a test pattern: the left half red, the right half blue) and checks
@@ -63,16 +64,35 @@ final class ConnectToWindowsTests: XCTestCase {
         let width = CGFloat(Self.greenWidth(XCUIScreen.main.screenshot()))
         XCTAssertEqual(width, expected, accuracy: 4, "the pointer is \(width) pixels across")
 
+        // The keyboard goes over the desktop, which keeps its size: the
+        // script finds no other size asked for in the server's log.
+        showAndHideKeyboard(app, "3-portrait-keyboard", shots)
+
         // The desktop follows the screen round.
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(4)
         XCTAssertFalse(app.staticTexts["Disconnected"].exists, "still connected after turning")
-        save("3-landscape", shots)
+        save("4-landscape", shots)
+        showAndHideKeyboard(app, "5-landscape-keyboard", shots)
 
         XCTAssertTrue(app.buttons["Send Ctrl+Alt+Del"].exists, "a Windows session offers Ctrl+Alt+Del")
         app.buttons["Disconnect"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "back at the list")
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Bring the software keyboard up and put it away, staying longer each
+    /// way than the app waits before it asks for another desktop size.
+    private func showAndHideKeyboard(_ app: XCUIApplication, _ name: String, _ shots: String?) {
+        let toggle = app.buttons["Keyboard"]
+        toggle.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the keyboard is up")
+        sleep(3)
+        save(name, shots)
+        toggle.tap()
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)], timeout: 5)
+        sleep(2)
     }
 
     private func type(_ text: String, into field: XCUIElement) {

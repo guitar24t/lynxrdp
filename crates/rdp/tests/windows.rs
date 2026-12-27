@@ -85,6 +85,9 @@ fn signs_in_to_windows_draws_the_desktop_and_resizes() {
         certificates: Mutex::new(Vec::new()),
     });
     let mut client = RdpClient::connect(target, answers.clone(), None).expect("NLA sign-in");
+    // Windows opens the desktop at the size asked for on connecting: nothing
+    // asks again until the window, or a phone's screen, changes.
+    assert_eq!(client.size(), (1280, 800), "the size asked for");
     let details = answers
         .certificates
         .lock()

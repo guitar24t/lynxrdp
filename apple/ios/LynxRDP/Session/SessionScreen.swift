@@ -22,6 +22,10 @@ struct SessionScreen: View {
             controls
             status
         }
+        // The keyboard goes over the desktop. Left to make room for it, the
+        // area measured above would shrink, and Windows would be asked for
+        // a smaller desktop each time the keyboard came up.
+        .ignoresSafeArea(.keyboard)
         .background(Color.black)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)

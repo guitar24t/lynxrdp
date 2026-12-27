@@ -3,8 +3,11 @@
 //! ```text
 //! lynxrdp-rdp-testserver [--bind 127.0.0.1:3390] [--cert server.crt --key server.key]
 //!     [--sec tls|hybrid] [--user user] [--pass pass] [--size 1024x768] [--fps 30]
-//!     [--no-gfx] [--no-sound]
+//!     [--client-size] [--no-gfx] [--no-sound]
 //! ```
+//!
+//! With `--client-size` the desktop is the size the client connects with, as
+//! Windows' is, rather than `--size`.
 //!
 //! Without `--cert` it makes a self-signed certificate. Prints `listening
 //! ADDR` once ready, then one line per thing the client does.
@@ -40,6 +43,7 @@ fn main() -> anyhow::Result<()> {
             "--pass" => options.password = value()?,
             "--size" => (options.width, options.height) = parse_size(&value()?)?,
             "--fps" => options.fps = value()?.parse()?,
+            "--client-size" => options.client_size = true,
             "--no-gfx" => options.gfx = false,
             "--no-sound" => options.sound = false,
             other => bail!("unknown argument {other}"),

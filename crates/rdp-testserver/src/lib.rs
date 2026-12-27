@@ -75,6 +75,9 @@ pub struct Options {
     /// A multiple of 16 wide, even high.
     pub width: u16,
     pub height: u16,
+    /// Open the desktop at the size the client connects with, as Windows
+    /// does, rather than at `width` by `height`.
+    pub client_size: bool,
     pub fps: u64,
     /// Offer the graphics pipeline.
     pub gfx: bool,
@@ -92,6 +95,7 @@ impl Default for Options {
             domain: None,
             width: 1024,
             height: 768,
+            client_size: false,
             fps: 30,
             gfx: true,
             sound: true,
@@ -141,6 +145,13 @@ pub enum Observed {
     },
     /// Text the client copied.
     Clipboard(String),
+    /// The desktop size the client connected with. With
+    /// [`Options::client_size`] only: without it, what the client confirms
+    /// is the server's own size, whatever it asked for.
+    InitialSize {
+        width: u16,
+        height: u16,
+    },
     /// The client asked for the desktop at this size and scale (Display
     /// Control).
     Layout {
@@ -310,8 +321,13 @@ async fn serve(
         .with_display_handler(Display {
             events: Arc::clone(&events),
             picture,
+            client_size: options.client_size,
             observer: Arc::clone(&observer),
         })
+        .with_honor_client_desktop_size(options.client_size.then_some(DesktopSize {
+            width: 8192,
+            height: 8192,
+        }))
         .with_cliprdr_factory(Some(Box::new(Clipboard {
             events: Arc::clone(&events),
             text: clipboard,
@@ -456,6 +472,7 @@ fn rgba_to_bgra(rgba: &[u8]) -> Vec<u8> {
 struct Display {
     events: Events,
     picture: Picture,
+    client_size: bool,
     observer: Observer,
 }
 
@@ -466,6 +483,17 @@ impl RdpServerDisplay for Display {
             width: self.picture.width,
             height: self.picture.height,
         }
+    }
+
+    async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
+        if self.client_size {
+            (self.picture.width, self.picture.height) = (client_size.width, client_size.height);
+            (self.observer)(Observed::InitialSize {
+                width: client_size.width,
+                height: client_size.height,
+            });
+        }
+        self.size().await
     }
 
     fn request_layout(&mut self, layout: ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout) {
