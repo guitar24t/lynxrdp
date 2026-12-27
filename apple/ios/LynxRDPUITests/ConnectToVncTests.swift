@@ -148,9 +148,14 @@ final class ConnectToVncTests: XCTestCase {
     private func dismissSavePassword(_ app: XCUIApplication) {
         let notNow = app.buttons["Not Now"]
         guard notNow.waitForExistence(timeout: 12) else { return }
-        notNow.tap()
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: notNow)
-        wait(for: [gone], timeout: 10)
+        // A tap while it is still sliding in can miss it, so again until it
+        // has gone.
+        for _ in 0..<5 where notNow.exists {
+            notNow.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: notNow)
+            if XCTWaiter().wait(for: [gone], timeout: 3) == .completed { return }
+        }
+        XCTAssertFalse(notNow.exists, "iOS's Save Password sheet went away")
     }
 
     /// A Mac sends no pointer shape: the app's arrow stands in, at the
